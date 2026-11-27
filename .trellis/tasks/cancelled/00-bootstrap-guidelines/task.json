@@ -1,0 +1,140 @@
+{
+  "id": "00-bootstrap-guidelines",
+  "name": "00-bootstrap-guidelines",
+  "title": "Bootstrap Guidelines",
+  "description": "Fill in project development guidelines for AI agents",
+  "status": "cancelled",
+  "dev_type": "docs",
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "penn",
+  "assignee": "penn",
+  "createdAt": "2026-10-14",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": null,
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    ".trellis/spec/backend/",
+    ".trellis/spec/frontend/"
+  ],
+  "notes": "First-time setup task created by trellis init (fullstack project)",
+  "meta": {
+    "task_workflow": {
+      "schema_version": 1,
+      "task_route_revision": "2",
+      "task_kind": "analysis",
+      "complexity": "simple",
+      "project_context": "existing",
+      "phase_ids": [
+        "goal_exploration_and_requirements",
+        "delivery_review_and_closeout"
+      ],
+      "current_phase_id": null,
+      "input_revision": "4",
+      "phases": {
+        "goal_exploration_and_requirements": {
+          "status": "skipped",
+          "input_revision": "1",
+          "artifact_revision": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+          "artifact_refs": [],
+          "result_revision": "0",
+          "result_ref": null,
+          "outcome_kind": null,
+          "reason": "用户在知悉规范缺口后明确要求关闭；停止补写，保留现有规范和历史记录。",
+          "evidence_refs": [
+            "closeout.md"
+          ],
+          "acceptance": null
+        },
+        "delivery_review_and_closeout": {
+          "status": "accepted",
+          "input_revision": "3",
+          "artifact_revision": "a7fe793b5ec13acbe3c4a1767ac9a633965b9ecf1849b7fe536fbf347371e654",
+          "artifact_refs": [
+            "closeout.md"
+          ],
+          "result_revision": "1",
+          "result_ref": "closeout.md",
+          "outcome_kind": "cancelled",
+          "reason": null,
+          "evidence_refs": [
+            "closeout.md"
+          ],
+          "acceptance": {
+            "artifact_revision": "a7fe793b5ec13acbe3c4a1767ac9a633965b9ecf1849b7fe536fbf347371e654",
+            "result_revision": "1",
+            "input_revision": "3",
+            "task_route_revision": "2",
+            "evidence_refs": [
+              "closeout.md"
+            ]
+          }
+        }
+      },
+      "route_dependency_admission": null,
+      "implementation_authorization": null,
+      "closeout_disposition": "cancelled",
+      "skip_records": {
+        "decision_space_construction_and_merging": {
+          "reason": "用户在知悉规范缺口后明确要求关闭；停止补写，保留现有规范和历史记录。",
+          "evidence_refs": [
+            "closeout.md"
+          ],
+          "task_route_revision": "2",
+          "input_revision": "2",
+          "artifact_revision": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "solution_design_and_convergence": {
+          "reason": "用户在知悉规范缺口后明确要求关闭；停止补写，保留现有规范和历史记录。",
+          "evidence_refs": [
+            "closeout.md"
+          ],
+          "task_route_revision": "2",
+          "input_revision": "2",
+          "artifact_revision": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "task_implementation": {
+          "reason": "用户在知悉规范缺口后明确要求关闭；停止补写，保留现有规范和历史记录。",
+          "evidence_refs": [
+            "closeout.md"
+          ],
+          "task_route_revision": "2",
+          "input_revision": "2",
+          "artifact_revision": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        },
+        "goal_exploration_and_requirements": {
+          "reason": "用户在知悉规范缺口后明确要求关闭；停止补写，保留现有规范和历史记录。",
+          "evidence_refs": [
+            "closeout.md"
+          ],
+          "task_route_revision": "2",
+          "input_revision": "2",
+          "artifact_revision": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+        }
+      },
+      "return_record": {
+        "from": "goal_exploration_and_requirements",
+        "to": "delivery_review_and_closeout",
+        "return_kind": "withdrawal",
+        "reason": "用户在知悉规范缺口后明确要求关闭；停止补写，保留现有规范和历史记录。",
+        "evidence_refs": [
+          "closeout.md"
+        ],
+        "task_route_revision": "2"
+      }
+    },
+    "task_cancellation": {
+      "reason": "用户在知悉规范缺口后明确要求关闭；停止补写，保留现有规范和历史记录。",
+      "evidence_refs": [
+        "closeout.md"
+      ]
+    }
+  }
+}
