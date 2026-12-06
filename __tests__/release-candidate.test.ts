@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { inventory, preflight, sealBundle, sourceCommit, verifyBundle, verifyNpm, verifyPublished } from '../scripts/release-candidate.mjs';
+import { inventory, preflight, sealBundle, sourceCommit, verifyBundle, verifyChannels, verifyNpm, verifyPublished } from '../scripts/release-candidate.mjs';
 import { npmNotices } from '../scripts/release-notices.mjs';
 
 const roots: string[] = [];
@@ -15,7 +15,7 @@ const write = (root: string, file: string, content = 'fixture payload\n') => {
   fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
   fs.writeFileSync(path.join(root, file), content);
 };
-function candidate() {
+function candidate(runnable = false) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-release-candidate-'));
   roots.push(root);
   const source = path.join(root, 'source');
@@ -39,7 +39,16 @@ function candidate() {
     source_commit: commit, dirty: false,
     sha256: createHash('sha256').update(fs.readFileSync(path.join(platform, 'lib/kernel/codegraph-kernel.node'))).digest('hex'),
   }));
-  const manifest = sealBundle(source, platform, 'linux-x64', 'v24.22.1', 'node-archive-checksum', commit);
+  if (runnable) {
+    write(platform, 'node', `#!/bin/sh\nexec "${process.execPath}" "$@"\n`);
+    write(platform, 'bin/codegraph', '#!/bin/sh\nDIR="$(cd "$(dirname "$0")/.." && pwd)"\nexec "$DIR/node" "$DIR/lib/dist/bin/codegraph.js" "$@"\n');
+    fs.chmodSync(path.join(platform, 'node'), 0o755);
+    fs.chmodSync(path.join(platform, 'bin/codegraph'), 0o755);
+    write(platform, 'lib/dist/bin/codegraph.js', `console.log(${JSON.stringify(version)});`);
+    write(platform, 'lib/dist/index.js', 'exports.CodeGraph = class CodeGraph {};');
+    for (const file of ['npm-shim.js', 'npm-sdk.js']) fs.copyFileSync(path.resolve('scripts', file), path.join(platform, 'lib', file));
+  }
+  const manifest = sealBundle(source, platform, 'linux-x64', runnable ? process.version : 'v24.22.1', 'node-archive-checksum', commit);
   for (const file of Object.keys(manifest.files)) {
     let dest: string | undefined;
     if (file.startsWith('lib/dist/') && file.endsWith('.d.ts')) dest = file.slice(4);
@@ -74,6 +83,19 @@ describe('frozen release candidate', () => {
       execFileSync('tar', ['-xzf', path.join(c.root, filename), '--strip-components=1', '-C', dir]);
     }
     expect(verifyNpm(c.main, c.platform, c.commit, c.version).source_commit).toBe(c.commit);
+  });
+  it.runIf(process.platform === 'linux' && process.arch === 'x64')('keeps archive and npm extraction separate and exercises all three consumer entries', () => {
+    const c = candidate(true);
+    const archiveRoot = path.join(c.root, 'codegraph-linux-x64');
+    fs.cpSync(c.platform, archiveRoot, { recursive: true });
+    execFileSync('tar', ['-czf', path.join(c.root, 'codegraph-linux-x64.tar.gz'), '-C', c.root, 'codegraph-linux-x64']);
+    const tarballs = path.join(c.root, 'npm-tarballs');
+    fs.mkdirSync(tarballs);
+    for (const dir of [c.main, c.platform]) {
+      execFileSync('npm', ['pack', '--ignore-scripts', '--silent', '--cache', path.join(c.root, 'cache'),
+        '--pack-destination', tarballs], { cwd: dir, encoding: 'utf8' });
+    }
+    expect(verifyChannels(c.source, c.root)).toMatchObject({ source_commit: c.commit, version: c.version });
   });
   it.each(['wrong-source', 'wrong-version', 'wrong-target'])('rejects %s even with an unchanged file inventory', kind => {
     const c = candidate();

@@ -120,13 +120,14 @@ export function verifyChannels(root, release) {
     run('tar', ['-xzf', archive, '-C', work]);
     const bundle = path.join(work, 'codegraph-linux-x64');
     const manifest = verifyBundle(bundle, commit, version, 'linux-x64');
+    fs.mkdirSync(path.join(work, 'packed'));
     for (const name of ['codegraph', 'codegraph-linux-x64']) {
-      const dest = path.join(work, name);
+      const dest = path.join(work, 'packed', name);
       fs.mkdirSync(dest);
       run('tar', ['-xzf', path.join(release, 'npm-tarballs', `pennixrv-${name}-${version}.tgz`), '-C', dest]);
     }
-    const main = path.join(work, 'codegraph/package');
-    const platform = path.join(work, 'codegraph-linux-x64/package');
+    const main = path.join(work, 'packed/codegraph/package');
+    const platform = path.join(work, 'packed/codegraph-linux-x64/package');
     const npmManifest = verifyNpm(main, platform, commit, version);
     requireValue(JSON.stringify(manifest) === JSON.stringify(npmManifest), 'Distribution channels differ');
     // Resolve the real npm layout, not a substitute module or the source dist.

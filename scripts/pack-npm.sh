@@ -54,7 +54,7 @@ fs.writeFileSync(path.join(MAIN, 'package.json'), JSON.stringify({
 JS
 node "$ROOT/scripts/release-candidate.mjs" npm "$MAIN" "$PLATFORM" "$SOURCE_COMMIT" "$VERSION" >/dev/null
 for dir in "$PLATFORM" "$MAIN"; do
-  ( cd "$dir" && npm pack --ignore-scripts --cache "$WORK/cache" --pack-destination "$WORK/npm-tarballs" >/dev/null )
+  ( cd "$dir" && npm pack --ignore-scripts --silent --cache "$WORK/cache" --pack-destination "$WORK/npm-tarballs" >/dev/null )
 done
 cp "${archives[0]}" "$WORK/codegraph-linux-x64.tar.gz"
 node "$ROOT/scripts/release-candidate.mjs" channels "$ROOT" "$WORK"
