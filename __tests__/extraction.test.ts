@@ -3890,7 +3890,10 @@ kernel void computeBlur(texture2d<float, access::read> inTexture [[texture(0)]],
 
     it('extracts vertex/fragment/kernel functions, structs, and calls from a .metal file', () => {
       const result = extractFromSource('Shaders.metal', METAL);
-      expect(result.errors).toHaveLength(0);
+      // The C++ grammar recovers MSL qualifiers; keep its diagnostics as well as the useful graph.
+      expect(result.errors).toEqual([[22, 16], [23, 39], [30, 15], [37, 7]].map(([line, column]) =>
+        expect.objectContaining({ filePath: 'Shaders.metal', line, column,
+          code: 'parse_error', severity: 'warning', incomplete: true })));
 
       const functions = result.nodes.filter((n) => n.kind === 'function').map((n) => n.name);
       expect(functions).toEqual(

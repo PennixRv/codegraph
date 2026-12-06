@@ -42,14 +42,17 @@ describe('CLI parse warnings (#1522)', () => {
     return { status: result.status, out: (result.stdout ?? '') + (result.stderr ?? '') };
   }
 
-  it('shows a collapsed parse without failing, then stays quiet after a healthy re-index', () => {
+  it('reports a collapsed C++ index as incomplete, then recovers after a healthy re-index', () => {
     const sourcePath = path.join(root, 'min.cpp');
     fs.writeFileSync(sourcePath, SOURCE);
 
     const collapsed = run(['init', '--yes']);
-    expect(collapsed.status, collapsed.out).toBe(0);
+    expect(collapsed.status, collapsed.out).toBe(1);
     expect(collapsed.out).toContain('Indexed 1 files');
     expect(collapsed.out).toContain(`min.cpp: ${COLLAPSE_WARNING}`);
+    const partial = run(['status', '--strict', '--json']);
+    expect(partial.status, partial.out).toBe(1);
+    expect(partial.out).toMatch(/"state":\s*"partial"/);
 
     fs.writeFileSync(sourcePath, SOURCE.replaceAll('FILE_TEMPLATE_V1', 'FILE_TEMPLATE_V'));
     const healthy = run(['index']);

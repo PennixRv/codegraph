@@ -1,6 +1,7 @@
 name: Release
 
-# Prepare once, then build the kernel and both channels from that exact commit.
+# Freeze the dispatched source before promoting release-note documentation.
+# GitHub/npm provenance, the kernel and both channels all use github.sha.
 # Version selection and dispatch remain maintainer actions. Existing versions
 # and tags are never overwritten, including on a partially successful rerun.
 on:
@@ -34,28 +35,39 @@ jobs:
         run: |
           test "$GITHUB_REF" = refs/heads/main
           node scripts/release-candidate.mjs preflight "$PWD"
-      - name: Prepare lockfile and release notes
-        run: |
-          set -euo pipefail
-          V=$(node -p "require('./package.json').version")
-          if [ "$(node -p "require('./package-lock.json').version")" != "$V" ]; then
-            npm install --package-lock-only --ignore-scripts
-          fi
-          node scripts/prepare-release.mjs "$V"
-          node scripts/extract-release-notes.mjs "$V" > /tmp/codegraph-release-notes.md
-          test -s /tmp/codegraph-release-notes.md
-          if ! git diff --quiet -- CHANGELOG.md package-lock.json; then
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add CHANGELOG.md package-lock.json
-            git commit -m "release: prepare ${V}"
-            git push origin HEAD:refs/heads/main
-          fi
       - name: Freeze the shared build input
         id: freeze
         run: |
+          set -euo pipefail
+          V=$(node -p "require('./package.json').version")
+          test "$(node -p "require('./package-lock.json').version")" = "$V" || {
+            echo "::error::Commit the matching lockfile before dispatch; provenance must describe the exact dispatched source"
+            exit 1
+          }
+          test "$(node -p "require('./package-lock.json').packages[''].version")" = "$V"
           echo "source=$(node scripts/release-candidate.mjs source "$PWD")" >> "$GITHUB_OUTPUT"
-          echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - name: Promote release notes
+        env:
+          VERSION: ${{ steps.freeze.outputs.version }}
+        run: |
+          set -euo pipefail
+          V="$VERSION"
+          node scripts/prepare-release.mjs "$V"
+          node scripts/extract-release-notes.mjs "$V" > /tmp/codegraph-release-notes.md
+          test -s /tmp/codegraph-release-notes.md
+          if ! git diff --quiet -- CHANGELOG.md; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add CHANGELOG.md
+            git commit -m "docs(changelog): promote [Unreleased] into [${V}]"
+            git push origin HEAD:refs/heads/main
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: /tmp/codegraph-release-notes.md
+          if-no-files-found: error
 
   kernel:
     needs: prepare
@@ -116,6 +128,14 @@ jobs:
           bash scripts/pack-npm.sh "$VERSION"
           node scripts/release-candidate.mjs channels "$PWD" "$PWD/release"
           ( cd release && sha256sum codegraph-linux-x64.tar.gz npm-tarballs/*.tgz > SHA256SUMS )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate-${{ github.run_attempt }}
+          path: |
+            release/codegraph-linux-x64.tar.gz
+            release/npm-tarballs/*.tgz
+            release/SHA256SUMS
+          if-no-files-found: error
       - name: Attest the exact verified artifacts
         uses: actions/attest-build-provenance@v4
         with:
@@ -127,14 +147,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release-candidate.mjs preflight "$PWD"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: /tmp/codegraph-release-notes
       - name: Create immutable GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          node scripts/extract-release-notes.mjs "$VERSION" > /tmp/codegraph-release-notes.md
           gh release create "v$VERSION" release/codegraph-linux-x64.tar.gz release/SHA256SUMS release/npm-tarballs/*.tgz \
-            --target "$(git rev-parse HEAD)" --title "v$VERSION" --notes-file /tmp/codegraph-release-notes.md
+            --target "$(git rev-parse HEAD)" --title "v$VERSION" --notes-file /tmp/codegraph-release-notes/codegraph-release-notes.md
       - name: Publish the verified npm tarballs, platform first
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

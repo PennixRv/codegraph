@@ -93,7 +93,13 @@ export function verifyNpm(main, platform, commit, version) {
     pkg.optionalDependencies?.['@pennixrv/codegraph-linux-x64'] === version &&
     Object.keys(pkg.optionalDependencies).length === 1 &&
     pkg.main === 'npm-sdk.js' && pkg.bin?.codegraph === 'npm-shim.js' &&
-    pkg.types === 'dist/index.d.ts', 'npm entry points or platform dependency differ');
+    pkg.types === 'dist/index.d.ts' && pkg.exports?.['.']?.default === './npm-sdk.js' &&
+    pkg.exports?.['.']?.types === './dist/index.d.ts' && pkg.exports?.['./package.json'] === './package.json',
+  'npm entry points or platform dependency differ');
+  const repository = 'git+https://github.com/PennixRv/codegraph.git';
+  requireValue(pkg.license === 'MIT' && platformPkg.license === 'MIT' &&
+    pkg.repository?.url === repository && platformPkg.repository?.url === repository,
+  'npm license or source repository declaration differs');
   requireValue(platformPkg.name === '@pennixrv/codegraph-linux-x64' && platformPkg.version === version &&
     JSON.stringify(platformPkg.os) === '["linux"]' && JSON.stringify(platformPkg.cpu) === '["x64"]',
   'Missing or incorrect npm platform package');
@@ -138,15 +144,18 @@ export function verifyChannels(root, release) {
     const home = path.join(work, 'home');
     fs.mkdirSync(home);
     const env = { ...process.env, HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, '.config'),
+      XDG_DATA_HOME: path.join(home, '.local/share'), XDG_CACHE_HOME: path.join(home, '.cache'),
       CODEGRAPH_INSTALL_DIR: path.join(home, '.codegraph'), CODEGRAPH_MANAGED: '1',
       CODEGRAPH_TELEMETRY: '0', DO_NOT_TRACK: '1', CODEGRAPH_NO_PROMPT_HOOK: '1' };
-    const exec = (command, args) => execFileSync(command, args, { env, encoding: 'utf8', timeout: 60_000 }).trim();
+    for (const key of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'COPILOT_HOME', 'HERMES_HOME', 'QWEN_HOME',
+      'DSH_HOME', 'GROK_HOME', 'KIMI_CODE_HOME', 'QODER_CONFIG_DIR', 'PI_CODING_AGENT_DIR']) delete env[key];
+    const exec = (command, args) => execFileSync(command, args, { cwd: work, env, encoding: 'utf8', timeout: 60_000 }).trim();
     requireValue(exec(path.join(bundle, 'node'), ['--version']) === manifest.inputs.node.version, 'Wrong bundled Node');
     requireValue(exec(path.join(bundle, 'bin/codegraph'), ['--version']) === version, 'Archive CLI failed');
     requireValue(exec(path.join(bundle, 'node'), [path.join(modules, 'codegraph/npm-shim.js'), '--version']) === version,
       'npm CLI failed');
     requireValue(exec(path.join(bundle, 'node'), ['--liftoff-only', '-e',
-      `const sdk=require(${JSON.stringify(path.join(modules, 'codegraph'))}); console.log(typeof sdk.CodeGraph)`]) === 'function',
+      'const sdk=require("@pennixrv/codegraph"); console.log(typeof sdk.CodeGraph)']) === 'function',
     'npm SDK failed');
     return { source_commit: commit, version, target: manifest.target, files: Object.keys(manifest.files).length,
       archive: sha(archive), npm: ['codegraph', 'codegraph-linux-x64'].map(name => ({

@@ -60,15 +60,25 @@ function candidate(runnable = false) {
     }
   }
   write(main, 'release-manifest.json', JSON.stringify(manifest));
+  const common = { license: 'MIT', repository: { type: 'git', url: 'git+https://github.com/PennixRv/codegraph.git' } };
   write(main, 'package.json', JSON.stringify({ name: '@pennixrv/codegraph', version,
+    ...common, exports: { '.': { types: './dist/index.d.ts', default: './npm-sdk.js' }, './package.json': './package.json' },
     main: 'npm-sdk.js', bin: { codegraph: 'npm-shim.js' }, types: 'dist/index.d.ts',
     optionalDependencies: { '@pennixrv/codegraph-linux-x64': version } }));
-  write(platform, 'package.json', JSON.stringify({ name: '@pennixrv/codegraph-linux-x64', version,
+  write(platform, 'package.json', JSON.stringify({ ...common, name: '@pennixrv/codegraph-linux-x64', version,
     os: ['linux'], cpu: ['x64'] }));
   return { root, source, platform, main, version, commit };
 }
 
 describe('frozen release candidate', () => {
+  it('keeps both build jobs on the provenance source, before the documentation-only promotion', () => {
+    const workflow = fs.readFileSync(path.resolve('.github/workflows/release.yml'), 'utf8');
+    expect(workflow.match(/ref: \$\{\{ needs.prepare.outputs.source \}\}/g)).toHaveLength(2);
+    expect(workflow).toContain('ref: ${{ github.sha }}');
+    expect(workflow.indexOf('id: freeze')).toBeLessThan(workflow.indexOf('name: Promote release notes'));
+    expect(workflow).toContain('name: release-notes');
+    expect(workflow).not.toContain('--clobber');
+  });
   it('verifies the archive payload and the actual npm pack round trip', () => {
     const c = candidate();
     expect(verifyNpm(c.main, c.platform, c.commit, c.version).source_commit).toBe(c.commit);
@@ -123,6 +133,14 @@ describe('frozen release candidate', () => {
     const c = candidate();
     write(c.main, 'package.json', JSON.stringify({ version: c.version }));
     expect(() => verifyNpm(c.main, c.platform, c.commit, c.version)).toThrow(/platform dependency/);
+  });
+  it('rejects a conflicting exports entry even when the legacy main field is unchanged', () => {
+    const c = candidate();
+    const file = path.join(c.main, 'package.json');
+    const pkg = JSON.parse(fs.readFileSync(file, 'utf8'));
+    pkg.exports['.'].default = './unrelated.js';
+    fs.writeFileSync(file, JSON.stringify(pkg));
+    expect(() => verifyNpm(c.main, c.platform, c.commit, c.version)).toThrow(/entry points/);
   });
   it('rejects dirty source and a kernel stamped from a different source', () => {
     const c = candidate();

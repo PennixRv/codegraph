@@ -2,6 +2,7 @@
 # Assemble both npm packages from the verified archive, never a second dist build.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SCOPE="@pennixrv"
 VERSION="${1:-$(node -p "require('$ROOT/package.json').version")}"
 SOURCE_COMMIT="$(node "$ROOT/scripts/release-candidate.mjs" source "$ROOT")"
 SOURCE_VERSION="$(node -p "require('$ROOT/package.json').version")"

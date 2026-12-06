@@ -302,13 +302,14 @@ describe('status language coverage', () => {
       expect(status('--strict').code).toBe(1);
     });
 
-    it('does not fail one file that cannot be parsed', async () => {
+    it('reports a non-fatal parse warning without failing the complete index', async () => {
       await indexedAndClosed({ 'a.ts': HAS_SYMBOL, 'bad.ts': '@@@ ((( }}} class 1 = ;\n' });
 
       const { code, stdout } = status('--strict');
 
-      expect(stdout).toContain('could not be parsed');
+      expect(stdout).toContain('1 file has parse errors');
       expect(code).toBe(0);
+      expect(statusJson('--strict').json.index.state).toBe('complete');
     });
   });
 

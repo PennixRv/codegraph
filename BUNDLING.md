@@ -75,8 +75,12 @@ a package's SPDX label alone is not a replacement for its license text.
 
 ## Publish without overwriting an existing release
 
-The manual Release workflow prepares the lockfile and changelog once, freezes
-that commit, and checks it out for **both** kernel and application builds. It
+The manual Release workflow requires the version and lockfile to be committed
+together, freezes the dispatched commit, and checks it out for **both** kernel
+and application builds. Its native changelog promotion is a separate
+documentation commit on the maintenance branch; the promoted notes are passed
+as an artifact, not used to change the build source. The release tag and
+GitHub/npm provenance therefore describe the same dispatched source commit. It
 builds before the full test gate, requires the native kernel tests, verifies the
 actual distribution tarballs, and attests those exact files. Only then does it
 create a new GitHub Release and publish the already-verified npm tarballs,
