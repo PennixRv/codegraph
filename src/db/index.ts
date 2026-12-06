@@ -10,14 +10,33 @@ import * as path from 'path';
 import { SchemaVersion } from '../types';
 import { runMigrations, getCurrentVersion, CURRENT_SCHEMA_VERSION } from './migrations';
 import { getCodeGraphDir, statInode } from '../directory';
-import { toDatabaseOpenError } from './open-error';
+import { toDatabaseOpenError, UnsupportedSchemaVersionError } from './open-error';
 
 export { SqliteDatabase, SqliteBackend } from './sqlite-adapter';
-export { DatabaseOpenError } from './open-error';
+export { DatabaseOpenError, UnsupportedSchemaVersionError } from './open-error';
 export { NodeSqliteUnavailableError } from './node-sqlite';
 
 /** SQLite's memory-mapped window on the database file: 256 MB. */
 const MMAP_SIZE_BYTES = 268435456;
+
+function assertSupportedSchema(db: SqliteDatabase, dbPath: string): void {
+  const version = getCurrentVersion(db);
+  if (version > CURRENT_SCHEMA_VERSION) {
+    throw new UnsupportedSchemaVersionError(dbPath, version, CURRENT_SCHEMA_VERSION);
+  }
+}
+
+/** Even closing a writable connection can checkpoint a newer database's WAL. */
+function checkSchemaBeforeWrite(dbPath: string): void {
+  // Let the writable opener retain SQLite's own error for non-database paths.
+  if (!fs.statSync(dbPath).isFile()) return;
+  const { db } = createDatabase(dbPath, { readOnly: true });
+  withOpenFailures(db, dbPath, () => {
+    db.pragma('busy_timeout = 5000');
+    assertSupportedSchema(db, dbPath);
+    db.close();
+  });
+}
 
 /**
  * Apply connection-level PRAGMAs. Shared by `initialize` and `open` so the two
@@ -33,8 +52,9 @@ const MMAP_SIZE_BYTES = 268435456;
  * on a writer, so this timeout only governs cross-process write contention
  * (e.g. the git-hook `codegraph sync` running while the MCP server writes).
  */
-function configureConnection(db: SqliteDatabase, readOnly = false): void {
+function configureConnection(db: SqliteDatabase, dbPath: string, readOnly = false): void {
   db.pragma('busy_timeout = 5000');      // MUST be first — see above
+  assertSupportedSchema(db, dbPath);
   db.pragma('foreign_keys = ON');
   if (!readOnly) db.pragma('journal_mode = WAL');       // node:sqlite supports WAL on every platform
   db.pragma('synchronous = NORMAL');     // safe with WAL mode
@@ -123,6 +143,7 @@ export class DatabaseConnection {
    * Initialize a new database at the given path
    */
   static initialize(dbPath: string): DatabaseConnection {
+    if (fs.existsSync(dbPath)) checkSchemaBeforeWrite(dbPath);
     // Ensure parent directory exists
     const dir = path.dirname(dbPath);
     if (!fs.existsSync(dir)) {
@@ -135,7 +156,7 @@ export class DatabaseConnection {
 
   /** The rest of {@link initialize}: configure the connection and create the schema. */
   private static initializeOn(db: SqliteDatabase, backend: SqliteBackend, dbPath: string): DatabaseConnection {
-    configureConnection(db);
+    configureConnection(db, dbPath);
 
     // Run schema initialization, splitting FTS5 from the rest so
     // codegraph still works when Node.js was built without FTS5 (#1532).
@@ -199,6 +220,7 @@ export class DatabaseConnection {
       throw new Error(`Database not found: ${dbPath}`);
     }
 
+    if (!options.readOnly) checkSchemaBeforeWrite(dbPath);
     const { db, backend } = createDatabase(dbPath, options);
     return withOpenFailures(db, dbPath, () => DatabaseConnection.openOn(db, backend, dbPath, options));
   }
@@ -210,7 +232,7 @@ export class DatabaseConnection {
     dbPath: string,
     options: { readOnly?: boolean; deferIndexRecovery?: boolean },
   ): DatabaseConnection {
-    configureConnection(db, options.readOnly);
+    configureConnection(db, dbPath, options.readOnly);
 
     // Detect FTS5 availability for search fallback (#1532)
     let fts5Available = true;

@@ -16,8 +16,7 @@ import type CodeGraph from '../index';
 import { resolveServerRoot } from '../directory';
 import { ToolHandler } from './tools';
 import { WslSharedIndexError } from '../db/wsl-shared-index';
-import { DatabaseOpenError, isDatabaseOpenFailure } from '../db/open-error';
-import type { NodeSqliteUnavailableError } from '../db/node-sqlite';
+import { type DatabaseOpenFailure, isDatabaseOpenFailure } from '../db/open-error';
 import { assertNoRebuild, releaseWriterLock, tryAcquireWriterLock, writerLockHeldMessage } from './writer-lock';
 import { QueryPool, resolvePoolSize } from './query-pool';
 import { endFreshnessMeasurements } from './index-freshness';
@@ -41,7 +40,7 @@ const RETRY_SUBSCAN_TTL_MS = 5_000;
  * rather than "no project loaded": the Windows/WSL shared index (#995), or an
  * index that exists but SQLite could not open, or no node:sqlite at all.
  */
-function reportableOpenFailure(err: unknown): WslSharedIndexError | DatabaseOpenError | NodeSqliteUnavailableError | null {
+function reportableOpenFailure(err: unknown): WslSharedIndexError | DatabaseOpenFailure | null {
   return err instanceof WslSharedIndexError || isDatabaseOpenFailure(err) ? err : null;
 }
 

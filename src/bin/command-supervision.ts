@@ -5,10 +5,10 @@
  * surfaced two ways that goes wrong when nothing is watching it:
  *
  *   1. **Orphaned worker.** `index` runs in a child re-exec'd with
- *      `--liftoff-only` (the WASM-flag relaunch). Its parent blocks in
- *      `spawnSync`, so when the parent shim is killed it cannot forward the
- *      signal — the child keeps running, now orphaned, pinning a core. The PPID
- *      watchdog (#277) notices the parent/host went away and exits the child.
+ *      `--liftoff-only` (the WASM-flag relaunch). If the parent shim or its host
+ *      is killed without cleanup, the child can keep running, now orphaned,
+ *      pinning a core. The PPID watchdog (#277) notices the parent/host went
+ *      away and exits the child; normal signals are forwarded by the shim.
  *   2. **Wedged indexer.** The `#850` main-thread liveness watchdog — which
  *      SIGKILLs a process whose event loop stops turning — was wired only into
  *      the MCP `serve` path, so a wedged `index`/`init` was never auto-killed.
@@ -79,8 +79,8 @@ export function installCommandSupervision(label: string, watchdog: WatchdogOptio
 
 /**
  * Call `onLost` once, when the parent — or the host threaded past the
- * relaunch shim — goes away. The shim blocks in `spawnSync` and cannot forward
- * a signal, so this is how a re-exec'd child learns it was orphaned. Returns a
+ * relaunch shim — goes away without forwarding a signal (e.g. SIGKILL), so
+ * this is how a re-exec'd child learns it was orphaned. Returns a
  * stop function. `CODEGRAPH_PPID_POLL_MS=0` disables it.
  */
 export function watchParent(onLost: (reason: string) => void): () => void {

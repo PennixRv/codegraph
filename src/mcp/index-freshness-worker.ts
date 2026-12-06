@@ -11,7 +11,7 @@ if (parentPort) {
     // Loaded: from here on the owner may terminate this worker. Ending it while
     // it loads those modules can crash the process on Windows (worker-teardown.ts).
     port.postMessage({ type: 'loaded' });
-    cg = CodeGraph.openSync((workerData as { root: string }).root);
+    cg = CodeGraph.openSync((workerData as { root: string }).root, { readOnly: true });
     const changes = cg.getChangedFiles();
     counts = {
       added: changes.added.length,

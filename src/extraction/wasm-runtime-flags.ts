@@ -30,7 +30,7 @@
  * execArgv, so flagging the main process governs the worker's WASM compilation
  * too.
  */
-import { spawnSync } from 'child_process';
+import { spawn } from 'child_process';
 
 /**
  * The V8 flag(s) that keep tree-sitter grammar compilation off the turboshaft
@@ -81,7 +81,7 @@ const RELAUNCH_GUARD_ENV = 'CODEGRAPH_WASM_RELAUNCHED';
  * Env var carrying the *host* PID (the relauncher's own parent) across the
  * re-exec. Without `--liftoff-only` the CLI re-execs itself once, inserting an
  * intermediate process between the MCP host and the server. That intermediate
- * stays alive (blocked in spawnSync) even after the host is killed, so the
+ * can stay alive even after the host is killed, so the
  * server's PPID watchdog can't detect the host's death by watching its own
  * `process.ppid`. Passing the host PID through lets the watchdog poll it
  * directly. Unset on the no-re-exec path (bundled launcher / flag already
@@ -122,22 +122,58 @@ export function buildRelaunchArgv(
  * On spawn failure, returns so the caller runs in-process anyway — risking the
  * OOM is still better than refusing to start.
  */
-export function relaunchWithWasmRuntimeFlagsIfNeeded(scriptPath: string): void {
+export async function relaunchWithWasmRuntimeFlagsIfNeeded(scriptPath: string): Promise<void> {
   if (processHasWasmRuntimeFlags()) return;
   if (process.env[RELAUNCH_GUARD_ENV]) return;
   if (process.env.CODEGRAPH_NO_RELAUNCH) return;
 
   const argv = buildRelaunchArgv(scriptPath, process.argv.slice(2));
-  const result = spawnSync(process.execPath, argv, {
-    stdio: 'inherit',
-    env: { ...process.env, [RELAUNCH_GUARD_ENV]: '1', [HOST_PPID_ENV]: String(process.ppid) },
-    windowsHide: true,
+  await new Promise<void>((resolve) => {
+    const child = spawn(process.execPath, argv, {
+      stdio: 'inherit',
+      env: { ...process.env, [RELAUNCH_GUARD_ENV]: '1', [HOST_PPID_ENV]: process.env[HOST_PPID_ENV] ?? String(process.ppid) },
+      detached: process.platform !== 'win32',
+      windowsHide: true,
+    });
+    let launched = false;
+    child.once('spawn', () => { launched = true; });
+    let cancelled: NodeJS.Signals | null = null;
+    let backstop: NodeJS.Timeout | undefined;
+    const signalChild = (signal: NodeJS.Signals): void => {
+      if (!child.pid) return;
+      try {
+        if (process.platform === 'win32') child.kill(signal);
+        else process.kill(-child.pid, signal);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
+      }
+    };
+    const cancel = (signal: NodeJS.Signals): void => {
+      cancelled = signal;
+      signalChild(signal);
+      // Own only this relaunch's process group, never an existing daemon.
+      backstop ??= setTimeout(() => signalChild('SIGKILL'), 5_000);
+    };
+    const interrupt = () => cancel('SIGINT');
+    const terminate = () => cancel('SIGTERM');
+    const cleanup = (): void => {
+      process.removeListener('SIGINT', interrupt);
+      process.removeListener('SIGTERM', terminate);
+      clearTimeout(backstop);
+    };
+    process.on('SIGINT', interrupt);
+    process.on('SIGTERM', terminate);
+    child.once('error', () => {
+      cleanup();
+      // Preserve the in-process fallback when the runtime cannot be spawned.
+      resolve();
+    });
+    child.once('close', (code, signal) => {
+      if (!launched) return;
+      cleanup();
+      // A cancelled child can exit before its descendants; leave no stragglers.
+      if (cancelled) signalChild('SIGKILL');
+      process.exit(cancelled === 'SIGINT' ? 130 : cancelled === 'SIGTERM' ? 143 : code ?? (signal ? 1 : 0));
+    });
   });
-
-  if (result.error) {
-    // Couldn't relaunch (e.g. execPath unavailable) — fall through and run in
-    // this process. Degraded (may OOM on huge repos) but not broken.
-    return;
-  }
-  process.exit(result.status ?? (result.signal ? 1 : 0));
 }

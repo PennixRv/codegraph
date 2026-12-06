@@ -16,8 +16,10 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import CodeGraph from '../src/index';
-import { DatabaseConnection, DatabaseOpenError, NodeSqliteUnavailableError, getDatabasePath } from '../src/db';
+import { DatabaseConnection, DatabaseOpenError, NodeSqliteUnavailableError, UnsupportedSchemaVersionError, getDatabasePath } from '../src/db';
 import { toDatabaseOpenError } from '../src/db/open-error';
+import { createDatabase } from '../src/db/sqlite-adapter';
+import { CURRENT_SCHEMA_VERSION } from '../src/db/migrations';
 import { WslSharedIndexError } from '../src/db/wsl-shared-index';
 import { __setWslWindowsDriveForTests } from '../src/sync/watch-policy';
 
@@ -64,6 +66,18 @@ async function indexedProject(): Promise<{ root: string; dbPath: string }> {
   fs.writeFileSync(path.join(root, 'a.ts'), 'export function alpha(): number { return 1; }\n');
   (await CodeGraph.init(root, { index: true })).close();
   return { root, dbPath: getDatabasePath(root) };
+}
+
+async function futureProject(): Promise<{ root: string; dbPath: string }> {
+  const project = await indexedProject();
+  const { db } = createDatabase(project.dbPath);
+  db.pragma('journal_mode = DELETE');
+  db.prepare('INSERT INTO schema_versions (version, applied_at, description) VALUES (?, ?, ?)')
+    .run(CURRENT_SCHEMA_VERSION + 1, Date.now(), 'future version');
+  db.exec("CREATE TABLE future_data (value TEXT); INSERT INTO future_data VALUES ('preserve me')");
+  db.exec('DROP TRIGGER IF EXISTS nodes_ai');
+  db.close();
+  return project;
 }
 
 /** A node:sqlite error as SQLite reports it. */
@@ -213,6 +227,64 @@ function cli(args: string[], nodeFlags: string[] = []): { status: number | null;
 }
 
 describe('the CLI', () => {
+  it('refuses a future schema in uncheckpointed WAL without changing the database family', async () => {
+    const { dbPath } = await indexedProject();
+    const writer = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '-e', `
+      const { DatabaseSync } = require('node:sqlite');
+      const db = new DatabaseSync(${JSON.stringify(dbPath)});
+      db.exec('PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0');
+      db.prepare('INSERT INTO schema_versions VALUES (?, ?, ?)').run(${CURRENT_SCHEMA_VERSION + 1}, Date.now(), 'future WAL');
+      db.exec("CREATE TABLE future_wal_data (value TEXT); INSERT INTO future_wal_data VALUES ('committed')");
+      process.exit(0);
+    `], { encoding: 'utf8' });
+    expect(writer.status, writer.stderr).toBe(0);
+    const files = [dbPath, `${dbPath}-wal`, `${dbPath}-shm`];
+    const before = files.map(file => fs.readFileSync(file));
+    expect(before[1].length).toBeGreaterThan(0);
+    expect(() => DatabaseConnection.open(dbPath)).toThrow(/schema version/);
+    for (const [i, file] of files.slice(0, 2).entries()) expect(fs.readFileSync(file)).toEqual(before[i]);
+    // SQLite readers update SHM read marks; database/WAL bytes hold the data.
+    expect(fs.existsSync(`${dbPath}-shm`)).toBe(true);
+    const { db } = createDatabase(dbPath, { readOnly: true });
+    try {
+      expect(db.prepare('SELECT value FROM future_wal_data').get().value).toBe('committed');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('reports a newer schema without modifying or rebuilding its data', async () => {
+    const { root, dbPath } = await futureProject();
+    const before = fs.readFileSync(dbPath);
+    const files = fs.readdirSync(path.dirname(dbPath)).sort();
+    for (const open of [
+      () => DatabaseConnection.open(dbPath),
+      () => DatabaseConnection.open(dbPath, { readOnly: true }),
+      () => DatabaseConnection.initialize(dbPath),
+    ]) {
+      const error = thrownBy(open) as Error;
+      expect(error).toBeInstanceOf(UnsupportedSchemaVersionError);
+      expect(error.message).toContain(`schema version ${CURRENT_SCHEMA_VERSION + 1}`);
+      expect(fs.readFileSync(dbPath)).toEqual(before);
+      expect(fs.readdirSync(path.dirname(dbPath)).sort()).toEqual(files);
+    }
+    for (const args of [['status', root, '--json'], ['sync', root], ['query', 'alpha', '--path', root]]) {
+      const result = cli(args);
+      expect(result.status, result.output).not.toBe(0);
+      expect(result.output).toContain(`schema version ${CURRENT_SCHEMA_VERSION + 1}`);
+      expect(result.output).toContain('Use a newer CodeGraph runtime');
+      expect(fs.readFileSync(dbPath)).toEqual(before);
+    }
+    const { db } = createDatabase(dbPath, { readOnly: true });
+    try {
+      expect(db.prepare('SELECT value FROM future_data').get().value).toBe('preserve me');
+      expect(db.prepare("SELECT name FROM sqlite_master WHERE name = 'nodes_ai'").get()).toBeUndefined();
+      expect(db.pragma('integrity_check', { simple: true })).toBe('ok');
+    } finally {
+      db.close();
+    }
+  });
+
   it.runIf(process.platform === 'win32')('names the SQLite failure in status, sync and query', async () => {
     const { root, dbPath } = await indexedProject();
     holdExclusively(dbPath);
@@ -243,6 +315,22 @@ describe('the MCP server', () => {
   });
 
   const text = (r: { content: Array<{ text: string }> }): string => r.content.map((c) => c.text).join('\n');
+
+  it('distinguishes a future schema from an unindexed project on both read entry points', async () => {
+    const { root, dbPath } = await futureProject();
+    const before = fs.readFileSync(dbPath);
+    const engine = new MCPEngine({ watch: false });
+    engines.push(engine);
+    await engine.ensureInitialized(root);
+    expect(engine.hasDefaultCodeGraph()).toBe(false);
+    for (const args of [{ query: 'alpha' }, { query: 'alpha', projectPath: root }]) {
+      const result = await engine.getToolHandler().execute('codegraph_search', args);
+      expect(result.isError).toBe(true);
+      expect(text(result)).toContain(`schema version ${CURRENT_SCHEMA_VERSION + 1}`);
+      expect(text(result)).not.toContain('No CodeGraph project is loaded');
+      expect(fs.readFileSync(dbPath)).toEqual(before);
+    }
+  });
 
   it('answers a call on the default project with why its index could not be opened', async () => {
     const { root, dbPath } = await indexedProject();

@@ -121,27 +121,28 @@ if (!isSupportedNodeVersion(nodeVersion)) {
 // memory: Zone`) on Node >= 22. No-op under the bundled launcher, which already
 // passes the flag. Must run before any grammar (in the parse worker, which
 // inherits this process's flags) is compiled. See ../extraction/wasm-runtime-flags.
-relaunchWithWasmRuntimeFlagsIfNeeded(__filename);
+void relaunchWithWasmRuntimeFlagsIfNeeded(__filename).then(() => {
 
-// Last-resort fatal handlers: log a bounded line and exit non-zero. A fault
-// that reaches here escaped every boundary, so the process is in an undefined
-// state — keeping it alive is what let the detached MCP daemon orphan and pin a
-// CPU core with no recovery (#799, #850). Installed before the command branch
-// so it also covers a synchronous throw during startup. See ./fatal-handler.
-installFatalHandlers();
+  // Last-resort fatal handlers: log a bounded line and exit non-zero. A fault
+  // that reaches here escaped every boundary, so the process is in an undefined
+  // state — keeping it alive is what let the detached MCP daemon orphan and pin a
+  // CPU core with no recovery (#799, #850). Installed before the command branch
+  // so it also covers a synchronous throw during startup. See ./fatal-handler.
+  installFatalHandlers();
 
-// Check if running with no arguments - run installer
-if (process.argv.length === 2) {
-  import('../installer').then(({ runInstaller }) =>
-    runInstaller()
-  ).catch((err) => {
-    console.error('Installation failed:', err instanceof Error ? err.message : String(err));
-    process.exit(1);
-  });
-} else {
-  // Normal CLI flow
-  main();
-}
+  // Check if running with no arguments - run installer
+  if (process.argv.length === 2) {
+    import('../installer').then(({ runInstaller }) =>
+      runInstaller()
+    ).catch((err) => {
+      console.error('Installation failed:', err instanceof Error ? err.message : String(err));
+      process.exit(1);
+    });
+  } else {
+    // Normal CLI flow
+    main();
+  }
+});
 
 function main() {
 
@@ -871,7 +872,8 @@ program
   .description('Remove CodeGraph from a project (deletes .codegraph/ directory)')
   .option('-f, --force', 'Skip confirmation prompt')
   .action(async (pathArg: string | undefined, options: { force?: boolean }) => {
-    const projectPath = resolveProjectPath(pathArg);
+    // Destructive commands must never borrow an ancestor checkout's index.
+    const projectPath = path.resolve(pathArg || process.cwd());
 
     try {
       if (!isInitialized(projectPath)) {

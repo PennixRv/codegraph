@@ -36,6 +36,17 @@ const HINTS: Readonly<Record<string, string>> = {
   SQLITE_NOTADB: 'The file is not a SQLite database; move it aside and run "codegraph init" to build a new index.',
 };
 
+/** An older runtime must not migrate or repair a newer index. */
+export class UnsupportedSchemaVersionError extends Error {
+  constructor(dbPath: string, version: number, supportedVersion: number) {
+    super(
+      `CodeGraph database at ${dbPath} has schema version ${version}; this runtime supports up to ${supportedVersion}. ` +
+      'Use a newer CodeGraph runtime to open this index. The index data has not been modified.'
+    );
+    this.name = 'UnsupportedSchemaVersionError';
+  }
+}
+
 /** A failure SQLite reported while opening the database at `dbPath`. */
 export class DatabaseOpenError extends Error {
   /** node:sqlite's error code ("ERR_SQLITE_ERROR"), kept from the original. */
@@ -88,6 +99,8 @@ export function toDatabaseOpenError(err: unknown, dbPath: string): unknown {
  * A project's index exists but could not be opened: what a caller reports as
  * that, not as "no index here". The Windows/WSL case has its own guidance.
  */
-export function isDatabaseOpenFailure(err: unknown): err is DatabaseOpenError | NodeSqliteUnavailableError {
-  return err instanceof DatabaseOpenError || err instanceof NodeSqliteUnavailableError;
+export type DatabaseOpenFailure = DatabaseOpenError | NodeSqliteUnavailableError | UnsupportedSchemaVersionError;
+
+export function isDatabaseOpenFailure(err: unknown): err is DatabaseOpenFailure {
+  return err instanceof DatabaseOpenError || err instanceof NodeSqliteUnavailableError || err instanceof UnsupportedSchemaVersionError;
 }

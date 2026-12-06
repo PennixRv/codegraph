@@ -326,9 +326,10 @@ export function getCurrentVersion(db: SqliteDatabase): number {
       .prepare('SELECT MAX(version) as version FROM schema_versions')
       .get() as { version: number | null } | undefined;
     return row?.version ?? 0;
-  } catch {
-    // Table doesn't exist yet
-    return 0;
+  } catch (error) {
+    // Only a missing version table means a new database, not a failed read.
+    if (error instanceof Error && error.message.includes('no such table: schema_versions')) return 0;
+    throw error;
   }
 }
 

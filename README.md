@@ -142,9 +142,9 @@ codegraph init
 
 </div>
 
-### 4. No more syncing!
+### 4. Verify automatic syncing
 
-Auto-sync is enabled by default. CodeGraph watches the project and updates the graph on every file change — while your agent edits code, or you add, modify, or delete files. **The index is never stale, and there is nothing to re-run.**
+Auto-sync is enabled by default while a writable MCP server owns the project. It watches source-file changes and reconciles edits made while it was offline. Check `codegraph status` when freshness matters: a disabled watcher, pending sync, interrupted index or unsupported schema can leave the graph unavailable or behind the current checkout.
 
 ### Uninstall
 
@@ -573,6 +573,20 @@ codegraph upgrade [version]       # Update to the latest release (--check, --for
 codegraph version                 # Print the installed version (also -v, --version)
 codegraph help [command]          # Show help, optionally for one command
 ```
+
+### Check the current checkout before using its graph
+
+An installed CLI or connected MCP server does not prove that this checkout has a usable index. From the intended project root, use:
+
+```bash
+codegraph status --project-only --strict --json
+```
+
+This checks the exact directory without borrowing an ancestor's index. A missing, incomplete or stale index fails the strict check; JSON identifies the project, index path and pending changes, including unstaged deletions. A schema newer than this runtime supports is refused before migrations or repairs; use a compatible newer runtime rather than rebuilding the index to bypass the refusal. Status and MCP freshness measurements do not repair or migrate the database. Creating or rebuilding an index remains a separate, explicitly authorized operation.
+
+Read commands without `--project-only` retain normal ancestor discovery. `codegraph uninit [path]` is deliberately different: it removes only the index at that exact path (or the current directory), never an ancestor's. Running it in an unindexed linked checkout, submodule or source subdirectory leaves the parent index intact. Pass the initialized project root explicitly when removal is intended.
+
+When the CLI re-execs Node to apply its WASM runtime flags, its launcher forwards `SIGINT` and `SIGTERM` to the owned child process group on Linux and waits for the child to close. A group that does not stop within five seconds is killed. Cancellation returns a nonzero status; it does not mark an interrupted index complete.
 
 ### `codegraph affected`
 

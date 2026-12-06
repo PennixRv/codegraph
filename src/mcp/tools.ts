@@ -8,8 +8,7 @@ import type CodeGraph from '../index';
 import type { QueryPool } from './query-pool';
 import { findNearestCodeGraphRoot, isSameIndexRoot } from '../directory';
 import { WslSharedIndexError } from '../db/wsl-shared-index';
-import { DatabaseOpenError, isDatabaseOpenFailure } from '../db/open-error';
-import type { NodeSqliteUnavailableError } from '../db/node-sqlite';
+import { type DatabaseOpenFailure, isDatabaseOpenFailure } from '../db/open-error';
 // Lazy-load the heavy CodeGraph chain off the MCP startup path — see the same
 // helper in engine.ts. ToolHandler must load to answer tools/list (static
 // schemas), but it must NOT drag in sqlite/query layers before the daemon binds;
@@ -123,7 +122,7 @@ export class NotIndexedError extends Error {}
  * malfunction, so it stays `isError` with the retry-once note, but it says
  * what failed instead of calling it an internal error.
  */
-function databaseOpenFailureText(err: DatabaseOpenError | NodeSqliteUnavailableError): string {
+function databaseOpenFailureText(err: DatabaseOpenFailure): string {
   return (
     `${err.message}\n` +
     'Retry the call once; if it persists, continue without codegraph for this task and pass ' +
@@ -2115,7 +2114,7 @@ export class ToolHandler {
   // agent instead of "no project loaded": the Windows/WSL shared-index error
   // (#995), or an index that exists but could not be opened (SQLite's own
   // failure, or no node:sqlite). Engine-maintained; cleared by a successful open.
-  private defaultOpenFailure: WslSharedIndexError | DatabaseOpenError | NodeSqliteUnavailableError | null = null;
+  private defaultOpenFailure: WslSharedIndexError | DatabaseOpenFailure | null = null;
   // Why the default project was refused: the folder it resolved to, or was
   // searched for from, is a sensitive one (the guard a `projectPath` gets).
   // Engine-maintained; cleared by a successful open.
@@ -2190,7 +2189,7 @@ export class ToolHandler {
    * call that needs it answers with that fix rather than "no project loaded".
    * `null` clears it.
    */
-  setDefaultOpenFailure(err: WslSharedIndexError | DatabaseOpenError | NodeSqliteUnavailableError | null): void {
+  setDefaultOpenFailure(err: WslSharedIndexError | DatabaseOpenFailure | null): void {
     this.defaultOpenFailure = err;
   }
 

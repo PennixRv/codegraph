@@ -7,6 +7,8 @@ import { Worker } from 'worker_threads';
 import CodeGraph from '../src/index';
 import { endFreshnessMeasurements, measurePendingChanges } from '../src/mcp/index-freshness';
 import { ToolHandler } from '../src/mcp/tools';
+import { getDatabasePath } from '../src/db';
+import { createDatabase } from '../src/db/sqlite-adapter';
 
 describe('MCP status freshness (#1959)', () => {
   let root: string;
@@ -55,6 +57,39 @@ describe('MCP status freshness (#1959)', () => {
 
   it('returns unknown rather than a false zero when the measurement cannot open an index', async () => {
     expect(await measurePendingChanges(path.join(root, 'missing'))).toBeNull();
+  });
+
+  it('counts an unstaged deletion in the current checkout through CLI and worker status', async () => {
+    fs.unlinkSync(path.join(root, 'remove.ts'));
+    expect(cg.getChangedFiles()).toEqual({ added: [], modified: [], removed: ['remove.ts'] });
+    expect(await measurePendingChanges(root)).toEqual({ added: 0, modified: 0, removed: 1 });
+    const output = execFileSync(process.execPath, [
+      '--liftoff-only', path.resolve(__dirname, '../dist/bin/codegraph.js'), 'status', root, '--json',
+    ], { encoding: 'utf8', env: { ...process.env, CODEGRAPH_TELEMETRY: '0' } });
+    expect(JSON.parse(output).pendingChanges).toEqual({ added: 0, modified: 0, removed: 1 });
+    const synced = await cg.sync();
+    expect(synced.filesRemoved).toBe(1);
+    expect(cg.getChangedFiles()).toEqual({ added: [], modified: [], removed: [] });
+  });
+
+  it('measures freshness without repairing or migrating the index', async () => {
+    cg.close();
+    const dbPath = getDatabasePath(root);
+    const { db } = createDatabase(dbPath);
+    db.exec('DROP TRIGGER nodes_ai');
+    db.prepare('DELETE FROM schema_versions WHERE version > 1').run();
+    db.close();
+    const before = fs.readFileSync(dbPath);
+    expect(await measurePendingChanges(root)).toEqual({ added: 0, modified: 0, removed: 0 });
+    await endFreshnessMeasurements();
+    expect(fs.readFileSync(dbPath)).toEqual(before);
+    const reader = createDatabase(dbPath, { readOnly: true }).db;
+    try {
+      expect(reader.prepare('SELECT MAX(version) AS version FROM schema_versions').get().version).toBe(1);
+      expect(reader.prepare("SELECT name FROM sqlite_master WHERE name = 'nodes_ai'").get()).toBeUndefined();
+    } finally {
+      reader.close();
+    }
   });
 
   it('past its deadline, never terminates the worker before it has loaded its modules', async () => {
