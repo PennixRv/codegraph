@@ -54,7 +54,7 @@ if (process.env.TEST_CARGO_MODE === 'head') {
   ], { cwd: root, env: { ...env, TEST_CARGO_MODE: mode }, encoding: 'utf8' });
   const notices = () => spawnSync(process.execPath, ['scripts/release-notices.mjs', 'kernel', root, dest],
     { cwd: root, env, encoding: 'utf8' });
-  return { root, dest, build, notices };
+  return { root, dest, build, notices, env };
 }
 
 describe.runIf(process.platform === 'linux' && process.arch === 'x64')('release producers in isolated source trees', () => {
@@ -107,6 +107,15 @@ describe.runIf(process.platform === 'linux' && process.arch === 'x64')('release 
     expect(fs.existsSync(path.join(f.dest, 'codegraph-kernel.node'))).toBe(true);
     expect(fs.existsSync(path.join(f.dest, 'build.json'))).toBe(false);
     expect(f.build().status).not.toBe(0);
+  });
+  it('cannot relabel another compiler target as a Linux x64 release', () => {
+    const f = fixture();
+    const result = spawnSync('bash', ['scripts/build-kernel.sh', '--release-candidate',
+      '--target', 'aarch64-unknown-linux-gnu', '--platform', 'linux-x64'],
+    { cwd: f.root, env: f.env, encoding: 'utf8' });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain('--platform cannot relabel another target');
+    expect(fs.existsSync(path.join(f.dest, 'build.json'))).toBe(false);
   });
   it('cleans orphan JS, declarations and WASM before staging the bundle inventory', () => {
     const f = fixture();

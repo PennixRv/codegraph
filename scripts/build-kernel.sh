@@ -68,6 +68,10 @@ BUILD_ARGS=(--release)
 SOURCE_COMMIT=""
 if [ "$RELEASE_CANDIDATE" = true ]; then
   [ "$PLATFORM" = "linux-x64" ] || { echo "[kernel] release candidates support Linux x64 only" >&2; exit 1; }
+  case "${TARGET:-$(uname -s)-$(uname -m)}" in
+    x86_64-unknown-linux-gnu|Linux-x86_64) ;;
+    *) echo "[kernel] release build must target Linux x64; --platform cannot relabel another target" >&2; exit 1 ;;
+  esac
   SOURCE_COMMIT="$(node "$ROOT/scripts/release-candidate.mjs" source "$ROOT")"
   # A fresh Cargo output tree cannot adopt an ignored binary from an older build.
   mkdir -p "$CRATE/target"
