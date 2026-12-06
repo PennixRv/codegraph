@@ -3,8 +3,8 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { sourceCommit, verifyKernel } from './release-candidate.mjs';
 
 const [action, root, dest, nodeLicense] = process.argv.slice(2);
 const read = file => fs.readFileSync(file, 'utf8');
@@ -75,6 +75,8 @@ export function npmNotices(modules, sourceRoot) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) try {
   if (action === 'kernel') {
+    const commit = sourceCommit(root);
+    verifyKernel(dest, commit, 'linux-x64');
     const metadata = JSON.parse(execFileSync('cargo', ['metadata', '--locked', '--format-version', '1',
       '--manifest-path', path.join(root, 'codegraph-kernel/Cargo.toml')], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }));
     let notice = 'CodeGraph native kernel and linked dependencies\n';
@@ -85,13 +87,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     for (const name of fs.readdirSync(path.join(root, 'codegraph-kernel/grammars')).sort()) {
       notice += texts(`tree-sitter-${name}`, path.join(root, 'codegraph-kernel/grammars', name), 'vendored kernel grammar');
     }
+    if (sourceCommit(root) !== commit) throw new Error('Source changed while collecting kernel notices.');
+    verifyKernel(dest, commit, 'linux-x64');
     fs.writeFileSync(path.join(dest, 'licenses.txt'), notice);
-    const binary = path.join(dest, 'codegraph-kernel.node');
-    fs.writeFileSync(path.join(dest, 'build.json'), JSON.stringify({
-      source_commit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim(),
-      dirty: Boolean(execFileSync('git', ['status', '--porcelain', '--untracked-files=no'], { cwd: root, encoding: 'utf8' }).trim()),
-      sha256: createHash('sha256').update(fs.readFileSync(binary)).digest('hex'),
-    }, null, 2) + '\n');
   } else if (action === 'bundle') {
     fs.mkdirSync(path.join(dest, 'licenses'), { recursive: true });
     fs.copyFileSync(path.join(root, 'LICENSE'), path.join(dest, 'LICENSE'));

@@ -13,6 +13,7 @@
 # Usage:
 #   scripts/build-kernel.sh                 # host platform
 #   scripts/build-kernel.sh --target <rust-triple> [--platform <plat-arch>]
+#   scripts/build-kernel.sh --release-candidate [--target <rust-triple>]
 #
 # The cross-compile form is what the release workflow uses (e.g.
 # --target x86_64-apple-darwin --platform darwin-x64 on a macos-arm runner).
@@ -23,10 +24,12 @@ CRATE="$ROOT/codegraph-kernel"
 
 TARGET=""
 PLATFORM=""
+RELEASE_CANDIDATE=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --target)   TARGET="$2"; shift 2 ;;
     --platform) PLATFORM="$2"; shift 2 ;;
+    --release-candidate) RELEASE_CANDIDATE=true; shift ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
@@ -57,15 +60,33 @@ if [ -z "$PLATFORM" ]; then
   fi
 fi
 
+DEST="$CRATE/prebuilds/$PLATFORM"
+mkdir -p "$DEST"
+# Any attempted rebuild invalidates the previous release proof, even on failure.
+rm -f "$DEST/build.json" "$DEST/licenses.txt"
+BUILD_ARGS=(--release)
+SOURCE_COMMIT=""
+if [ "$RELEASE_CANDIDATE" = true ]; then
+  [ "$PLATFORM" = "linux-x64" ] || { echo "[kernel] release candidates support Linux x64 only" >&2; exit 1; }
+  SOURCE_COMMIT="$(node "$ROOT/scripts/release-candidate.mjs" source "$ROOT")"
+  # A fresh Cargo output tree cannot adopt an ignored binary from an older build.
+  mkdir -p "$CRATE/target"
+  BUILD_ROOT="$(mktemp -d "$CRATE/target/release-build.XXXXXX")"
+  trap 'node -e '\''require("fs").rmSync(process.argv[1], {recursive:true,force:true})'\'' "$BUILD_ROOT"' EXIT
+  BUILD_ARGS+=(--locked --target-dir "$BUILD_ROOT")
+else
+  BUILD_ROOT="$CRATE/target"
+fi
+
 echo "[kernel] building codegraph-kernel for ${PLATFORM}${TARGET:+ (target $TARGET)}"
 cd "$CRATE"
 if [ -n "$TARGET" ]; then
   rustup target add "$TARGET" >/dev/null 2>&1 || true
-  cargo build --release --target "$TARGET"
-  OUTDIR="$CRATE/target/$TARGET/release"
+  cargo build "${BUILD_ARGS[@]}" --target "$TARGET"
+  OUTDIR="$BUILD_ROOT/$TARGET/release"
 else
-  cargo build --release
-  OUTDIR="$CRATE/target/release"
+  cargo build "${BUILD_ARGS[@]}"
+  OUTDIR="$BUILD_ROOT/release"
 fi
 
 # cdylib name differs per OS; the staged name is always codegraph-kernel.node.
@@ -76,12 +97,25 @@ case "$PLATFORM" in
 esac
 [ -f "$LIB" ] || { echo "[kernel] error: built library not found at $LIB" >&2; exit 1; }
 
-DEST="$CRATE/prebuilds/$PLATFORM"
-mkdir -p "$DEST"
 # rm first so the copy lands on a FRESH inode: overwriting a signed dylib in
 # place leaves macOS's per-inode signature cache stale, and every process
 # that then dlopens the staged .node is SIGKILLed at load (the on-disk
 # signature still verifies, which makes it maddening to diagnose).
 rm -f "$DEST/codegraph-kernel.node"
 cp "$LIB" "$DEST/codegraph-kernel.node"
+if [ "$RELEASE_CANDIDATE" = true ]; then
+  node --input-type=module - "$ROOT" "$DEST" "$SOURCE_COMMIT" "$PLATFORM" <<'NODE'
+import { createHash } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { pathToFileURL } from 'node:url';
+const [root, dest, commit, target] = process.argv.slice(2);
+const { sourceCommit } = await import(pathToFileURL(path.join(root, 'scripts/release-candidate.mjs')));
+if (sourceCommit(root) !== commit) throw new Error('Source changed during the kernel build; rebuild the frozen candidate.');
+fs.writeFileSync(path.join(dest, 'build.json'), JSON.stringify({
+  producer: 'scripts/build-kernel.sh', source_commit: commit, dirty: false, target,
+  sha256: createHash('sha256').update(fs.readFileSync(path.join(dest, 'codegraph-kernel.node'))).digest('hex'),
+}, null, 2) + '\n');
+NODE
+fi
 echo "[kernel] staged $DEST/codegraph-kernel.node ($(du -h "$DEST/codegraph-kernel.node" | cut -f1))"

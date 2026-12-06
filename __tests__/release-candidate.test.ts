@@ -36,7 +36,7 @@ function candidate(runnable = false) {
   write(platform, 'lib/node_modules/fixture-dependency/package.json', '{"name":"fixture-dependency","version":"1.0.0"}');
   write(platform, 'lib/node_modules/fixture-dependency/index.js', 'module.exports = 1;');
   write(platform, 'lib/kernel/build.json', JSON.stringify({
-    source_commit: commit, dirty: false,
+    producer: 'scripts/build-kernel.sh', target: 'linux-x64', source_commit: commit, dirty: false,
     sha256: createHash('sha256').update(fs.readFileSync(path.join(platform, 'lib/kernel/codegraph-kernel.node'))).digest('hex'),
   }));
   if (runnable) {

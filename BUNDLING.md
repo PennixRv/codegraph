@@ -14,19 +14,29 @@ Select and approve a new version through the maintenance workflow before public
 release; building locally does not publish or install anything.
 
 ```bash
-bash scripts/build-kernel.sh
+bash scripts/build-kernel.sh --release-candidate
 node scripts/release-notices.mjs kernel "$PWD" "$PWD/codegraph-kernel/prebuilds/linux-x64"
 bash scripts/build-bundle.sh linux-x64
 bash scripts/pack-npm.sh
 ```
 
-The kernel build uses `Cargo.lock`; the notices step records its source identity
-and dependency notices beside the freshly built binary. The bundler verifies the official Node download
-against its release's SHA256SUMS, runs `npm run build`, installs locked production
+The release kernel builder checks the clean source commit before and after the
+locked Cargo build, uses a fresh temporary Cargo output tree, copies the new
+binary and records its identity in `build.json`. Any attempted rebuild invalidates
+old release provenance. The notices step requires that matching provenance and
+only collects license texts; it cannot assign a source to an unknown binary.
+Ordinary `build-kernel.sh` development builds still allow dirty source, without
+producing release provenance.
+
+The bundler verifies the official Node download against its release's SHA256SUMS,
+runs `npm run clean` followed by `npm run build`, installs locked production
 dependencies into temporary staging, and requires the kernel from the same clean
 source commit. It does not replace a missing kernel with an unknown cached binary.
 If `release/kernel/linux-x64/` is present it takes precedence over the local
 prebuild directory; a stale copy there fails instead of silently choosing another.
+The clean step removes only the generated root `dist/`, so orphan JS, declarations
+and WASM from an earlier build cannot enter a new manifest. Source files and other
+build directories are not cleaned.
 
 Outputs:
 
@@ -65,7 +75,7 @@ The archive and both npm packages include `LICENSE`, `THIRD_PARTY_NOTICES.txt`
 and `licenses/` with the official Node and kernel notices. Production npm
 packages retain their own license files. The viewer build emits notices for the
 third-party modules actually included by Rollup and for the bundled font assets.
-The kernel build collects crate license texts and the vendored grammar notices.
+The kernel notices step collects crate license texts and vendored grammar notices.
 
 `scripts/release-licenses/*.json` preserves upstream license texts and their
 source URLs for grammars and crates whose source packages omit those files.

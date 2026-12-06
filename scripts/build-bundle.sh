@@ -83,7 +83,7 @@ fi
 
 # 2. Build the app (compiled JS + copied wasm/schema assets).
 echo "[bundle] building app"
-( cd "$ROOT" && npm run build >/dev/null )
+( cd "$ROOT" && npm run clean >/dev/null && npm run build >/dev/null )
 
 # 3. Stage: app + production-only deps (pure JS/wasm → portable across platforms).
 STAGE="$WORK/codegraph-${TARGET}"
@@ -124,7 +124,7 @@ if [ -n "$KERNEL_NODE" ]; then
   if [ "$TARGET" = "linux-x64" ]; then kernel_files+=(build.json licenses.txt); fi
   for file in "${kernel_files[@]}"; do
     [ -s "$(dirname "$KERNEL_NODE")/$file" ] || {
-      echo "[bundle] missing kernel $file; rebuild with scripts/build-kernel.sh, then run the release-notices.mjs kernel step in BUNDLING.md" >&2
+      echo "[bundle] missing kernel $file; run scripts/build-kernel.sh --release-candidate, then the release-notices.mjs kernel step in BUNDLING.md" >&2
       exit 1
     }
     cp "$(dirname "$KERNEL_NODE")/$file" "$STAGE/lib/kernel/$file"
@@ -132,7 +132,7 @@ if [ -n "$KERNEL_NODE" ]; then
   echo "[bundle] native kernel included ($KERNEL_NODE)"
 else
   if [ "$TARGET" = "linux-x64" ]; then
-    echo "[bundle] missing native kernel for ${TARGET}; rebuild with scripts/build-kernel.sh" >&2
+    echo "[bundle] missing native kernel for ${TARGET}; rebuild with scripts/build-kernel.sh --release-candidate" >&2
     exit 1
   fi
   echo "[bundle] no native kernel for ${TARGET} — bundle uses the wasm extraction path"

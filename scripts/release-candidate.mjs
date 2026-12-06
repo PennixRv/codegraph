@@ -24,6 +24,17 @@ export function sourceCommit(root) {
   return run('git', ['rev-parse', 'HEAD'], root);
 }
 
+export function verifyKernel(dir, commit, target) {
+  requireValue(fs.existsSync(path.join(dir, 'build.json')) &&
+    fs.existsSync(path.join(dir, 'codegraph-kernel.node')), 'Missing kernel release-builder provenance');
+  const kernel = readJson(path.join(dir, 'build.json'));
+  requireValue(kernel.producer === 'scripts/build-kernel.sh' &&
+    kernel.sha256 === sha(path.join(dir, 'codegraph-kernel.node')) &&
+    kernel.source_commit === commit && kernel.dirty === false && kernel.target === target,
+  'Kernel lacks matching release-builder provenance');
+  return kernel;
+}
+
 export function inventory(root) {
   const result = {};
   function visit(dir) {
@@ -59,9 +70,9 @@ export function verifyBundle(dir, commit, version, target) {
     requireValue(manifest.files[file]?.sha256 && fs.statSync(path.join(dir, file)).size > 0,
       `Missing release payload or license: ${file}`);
   }
-  requireValue(manifest.inputs.kernel.sha256 === sha(path.join(dir, 'lib/kernel/codegraph-kernel.node')) &&
-    manifest.inputs.kernel.source_commit === commit && manifest.inputs.kernel.dirty === false,
-  'Kernel is from another candidate or a dirty source tree');
+  requireValue(JSON.stringify(manifest.inputs.kernel) ===
+    JSON.stringify(verifyKernel(path.join(dir, 'lib/kernel'), commit, target)),
+  'Kernel provenance differs from the bundle manifest');
   return manifest;
 }
 
@@ -69,7 +80,7 @@ export function sealBundle(root, dir, target, nodeVersion, nodeArchiveSha, expec
   const commit = sourceCommit(root);
   requireValue(commit === expectedCommit, 'Source changed during the build');
   requireValue(target === 'linux-x64', 'Pennix releases support Linux x64 only');
-  const kernel = readJson(path.join(dir, 'lib/kernel/build.json'));
+  const kernel = verifyKernel(path.join(dir, 'lib/kernel'), commit, target);
   const manifest = {
     format: 1, source_commit: commit, version: readJson(path.join(root, 'package.json')).version,
     target, inputs: {
