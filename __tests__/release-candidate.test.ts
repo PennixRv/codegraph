@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { inventory, preflight, sealBundle, sourceCommit, verifyBundle, verifyNpm, verifyPublished } from '../scripts/release-candidate.mjs';
+import { npmNotices } from '../scripts/release-notices.mjs';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -145,5 +146,21 @@ describe('frozen release candidate', () => {
     };
     await expect(verifyPublished(c.source, c.root, fetcher('verified tarball'))).resolves.toMatchObject({ published_bytes_match: true });
     await expect(verifyPublished(c.source, c.root, fetcher('different build, same version'))).rejects.toThrow(/Published bytes differ/);
+  });
+  it('collects actual production packages, including nested dependencies but not absent optional peers', () => {
+    const c = candidate();
+    const modules = path.join(c.root, 'node_modules');
+    const pkg = 'web-tree-sitter';
+    write(modules, `${pkg}/package.json`, JSON.stringify({ name: pkg, version: '1.0.0',
+      peerDependencies: { '@types/emscripten': '*' }, peerDependenciesMeta: { '@types/emscripten': { optional: true } } }));
+    write(modules, `${pkg}/LICENSE`, 'upstream license text');
+    write(modules, `${pkg}/node_modules/@scope/child/package.json`, '{"name":"@scope/child","version":"1.0.0"}');
+    write(modules, `${pkg}/node_modules/@scope/child/LICENSE`, 'child license text');
+    const notices = npmNotices(modules, c.source);
+    expect(notices).toContain('upstream license text');
+    expect(notices).toContain('child license text');
+    expect(notices).not.toContain('@types/emscripten');
+    fs.rmSync(path.join(modules, pkg, 'LICENSE'));
+    expect(() => npmNotices(modules, c.source)).toThrow(/Missing license text/);
   });
 });

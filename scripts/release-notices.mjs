@@ -54,6 +54,25 @@ export function viewerNotices(sourceRoot, moduleIds) {
   }).join('');
 }
 
+export function npmNotices(modules, sourceRoot) {
+  let notice = '';
+  function visit(dir, scope = false) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+      const pkgDir = path.join(dir, entry.name);
+      if (!scope && entry.name.startsWith('@')) visit(pkgDir, true);
+      else {
+        const pkg = json(path.join(pkgDir, 'package.json'));
+        notice += texts(pkg.name, pkgDir, `${pkg.name}@${pkg.version}; ${JSON.stringify(pkg.license)}`, sourceRoot);
+        const nested = path.join(pkgDir, 'node_modules');
+        if (fs.existsSync(nested)) visit(nested);
+      }
+    }
+  }
+  visit(modules);
+  return notice;
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) try {
   if (action === 'kernel') {
     const metadata = JSON.parse(execFileSync('cargo', ['metadata', '--locked', '--format-version', '1',
@@ -79,27 +98,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     fs.copyFileSync(nodeLicense, path.join(dest, 'licenses/node.txt'));
     fs.copyFileSync(path.join(dest, 'lib/kernel/licenses.txt'), path.join(dest, 'licenses/kernel.txt'));
     let notice = 'CodeGraph third-party notices\nNode and kernel notices are also in licenses/.\n';
-    const seen = new Set();
-    function npmPackage(dir) {
-      const pkg = json(path.join(dir, 'package.json'));
-      const key = `${pkg.name}@${pkg.version}`;
-      if (seen.has(key)) return;
-      seen.add(key);
-      notice += texts(pkg.name, dir, `${key}; ${JSON.stringify(pkg.license)}`);
-      for (const name of Object.keys({ ...pkg.dependencies, ...pkg.peerDependencies }).sort()) {
-        let parent = dir;
-        while (!fs.existsSync(path.join(parent, 'node_modules', name, 'package.json'))) {
-          const next = path.dirname(parent);
-          if (next === parent) throw new Error(`Cannot resolve notice dependency ${name} from ${pkg.name}`);
-          parent = next;
-        }
-        npmPackage(path.join(parent, 'node_modules', name));
-      }
-    }
     const lib = path.join(dest, 'lib');
-    for (const name of Object.keys(json(path.join(lib, 'package.json')).dependencies).sort()) {
-      npmPackage(path.join(lib, 'node_modules', name));
-    }
+    notice += npmNotices(path.join(lib, 'node_modules'), root);
     notice += read(path.join(lib, 'dist/viewer/THIRD_PARTY_NOTICES.txt'));
     for (const file of fs.readdirSync(path.join(root, 'scripts/release-licenses')).sort()) {
       const name = file.replace(/\.json$/, '');
