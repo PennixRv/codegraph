@@ -31,6 +31,8 @@ TARGET="${1:?usage: build-bundle.sh <target> [node-version]}"
 NODE_VERSION="${2:-v24.22.1}"
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SOURCE_COMMIT=""
+if [ "$TARGET" = "linux-x64" ]; then SOURCE_COMMIT="$(node "$ROOT/scripts/release-candidate.mjs" source "$ROOT")"; fi
 OUT="$ROOT/release"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -87,6 +89,7 @@ echo "[bundle] building app"
 STAGE="$WORK/codegraph-${TARGET}"
 mkdir -p "$STAGE/lib" "$STAGE/bin"
 cp -R "$ROOT/dist" "$STAGE/lib/dist"
+cp "$ROOT/scripts/npm-shim.js" "$ROOT/scripts/npm-sdk.js" "$ROOT/README.md" "$STAGE/lib/"
 # The browser viewer rides along inside dist/viewer (built by `npm run build`
 # above). Fail here rather than shipping a bundle whose `codegraph ui` serves
 # a 404 — the copy is verified, not assumed.
@@ -101,7 +104,9 @@ echo "[bundle] installing production dependencies"
 ( cd "$STAGE/lib" && npm ci --omit=dev --ignore-scripts >/dev/null 2>&1 )
 rm -f "$STAGE/lib/package-lock.json"
 
-# 3b. Native extraction kernel (optional). Included when a prebuilt .node for
+# 3b. Native extraction kernel (required for the Pennix Linux x64 release).
+#     Other legacy platform recipes retain their optional kernel behavior.
+#     Included when a prebuilt .node for
 #     the target exists — release/kernel/<target>/codegraph-kernel.node (the
 #     release workflow's prebuild artifacts) or the locally staged
 #     codegraph-kernel/prebuilds/<target>/ (scripts/build-kernel.sh). Absent →
@@ -115,9 +120,21 @@ for candidate in "$ROOT/release/kernel/${TARGET}/codegraph-kernel.node" \
 done
 if [ -n "$KERNEL_NODE" ]; then
   mkdir -p "$STAGE/lib/kernel"
-  cp "$KERNEL_NODE" "$STAGE/lib/kernel/codegraph-kernel.node"
+  kernel_files=(codegraph-kernel.node)
+  if [ "$TARGET" = "linux-x64" ]; then kernel_files+=(build.json licenses.txt); fi
+  for file in "${kernel_files[@]}"; do
+    [ -s "$(dirname "$KERNEL_NODE")/$file" ] || {
+      echo "[bundle] missing kernel $file; rebuild with scripts/build-kernel.sh, then run the release-notices.mjs kernel step in BUNDLING.md" >&2
+      exit 1
+    }
+    cp "$(dirname "$KERNEL_NODE")/$file" "$STAGE/lib/kernel/$file"
+  done
   echo "[bundle] native kernel included ($KERNEL_NODE)"
 else
+  if [ "$TARGET" = "linux-x64" ]; then
+    echo "[bundle] missing native kernel for ${TARGET}; rebuild with scripts/build-kernel.sh" >&2
+    exit 1
+  fi
   echo "[bundle] no native kernel for ${TARGET} — bundle uses the wasm extraction path"
 fi
 
@@ -175,6 +192,12 @@ export CODEGRAPH_HOST_PPID
 exec "$DIR/node" --liftoff-only --disable-warning=ExperimentalWarning --max-semi-space-size=16 "$DIR/lib/dist/bin/codegraph.js" "$@"
 LAUNCH
   chmod +x "$STAGE/bin/codegraph"
+fi
+
+# 4b. The supported release channels receive the same source-sealed payload.
+if [ "$TARGET" = "linux-x64" ]; then
+  node "$ROOT/scripts/release-notices.mjs" bundle "$ROOT" "$STAGE" "$WORK/$NODE_DIST/LICENSE"
+  node "$ROOT/scripts/release-candidate.mjs" seal "$ROOT" "$STAGE" "$TARGET" "$NODE_VERSION" "$ACTUAL_SHA" "$SOURCE_COMMIT" >/dev/null
 fi
 
 # 5. Archive (.zip for Windows, .tar.gz otherwise).

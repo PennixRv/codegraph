@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { viewerNotices } from '../scripts/release-notices.mjs';
 
 // The viewer is emitted straight into the engine's `dist/` tree so it ships
 // with everything else: `build-bundle.sh` copies `dist` wholesale and
@@ -24,7 +25,14 @@ export default defineConfig(({ command }) => {
   if (command === 'build') process.env.NODE_ENV = 'production';
 
   return {
-    plugins: [svelte()],
+    plugins: [svelte(), {
+      name: 'viewer-third-party-notices',
+      generateBundle() {
+        const modules = [...this.getModuleIds()].filter(id => this.getModuleInfo(id)?.isIncluded);
+        this.emitFile({ type: 'asset', fileName: 'THIRD_PARTY_NOTICES.txt',
+          source: viewerNotices(fileURLToPath(new URL('..', import.meta.url)), modules) });
+      },
+    }],
     // Relative asset URLs: the CLI serves this at '/', but a relative base also
     // survives being opened from the filesystem or mounted under a sub-path.
     base: './',

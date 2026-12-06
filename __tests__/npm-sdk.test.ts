@@ -105,6 +105,16 @@ describe('npm-sdk programmatic entry', () => {
     expect(JSON.parse(r.stdout)).toEqual({ sentinel: 'cache-lib', cg: 'function' });
   });
 
+  it('refuses a cached substitute when the managed platform package is missing', () => {
+    const { root, mainPkg } = makeConsumer();
+    const cacheDir = path.join(root, 'cache');
+    writeFakeLib(path.join(cacheDir, 'bundles', `${target}-${VERSION}`, 'lib', 'dist'), 'untrusted-cache');
+    const r = requireSdk(mainPkg, { CODEGRAPH_MANAGED: '1', CODEGRAPH_INSTALL_DIR: cacheDir });
+    expect(r.status).toBe(7);
+    expect(r.stderr).toContain('Pennix Lifecycle');
+    expect(r.stdout).not.toContain('untrusted-cache');
+  });
+
   it('throws an actionable error when no bundle is installed or cached', () => {
     const { root, mainPkg } = makeConsumer(); // no platform package, empty cache
     const r = requireSdk(mainPkg, { CODEGRAPH_INSTALL_DIR: path.join(root, '.empty-cache') });

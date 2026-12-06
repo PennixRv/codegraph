@@ -12,6 +12,12 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Pennix
+
+- Freeze the kernel, archive, npm runtime and declarations to one source candidate; verify actual packed files and retain Node, grammar, dependency and font license notices.
+- Refuse existing release tags/versions instead of overwriting assets, publish verified tarballs and compare registry bytes after publication.
+- Keep managed SDK loads from adopting a cached substitute when the platform package is missing.
+
 
 ## [1.6.3-pennix.4] - 2026-11-19
 

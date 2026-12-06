@@ -11,7 +11,7 @@ const bash = windows
   : 'bash';
 const recipe = fs.readFileSync(path.resolve('scripts/build-bundle.sh'), 'utf8');
 // Execute the release recipe itself, without downloading Node or rebuilding the UI.
-const launcherRecipe = recipe.slice(recipe.indexOf('# 4. Vendored'), recipe.indexOf('# 5. Archive'));
+const launcherRecipe = recipe.slice(recipe.indexOf('# 4. Vendored'), recipe.indexOf('# 4b.'));
 const archiveRecipe = recipe.slice(recipe.indexOf('# 5. Archive'));
 const roots: string[] = [];
 const env = { ...process.env, CODEGRAPH_TELEMETRY: '0', DO_NOT_TRACK: '1', CODEGRAPH_NO_PROMPT_HOOK: '1' };

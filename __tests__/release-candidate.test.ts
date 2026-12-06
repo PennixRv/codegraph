@@ -1,0 +1,149 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import * as os from 'node:os';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { inventory, preflight, sealBundle, sourceCommit, verifyBundle, verifyNpm, verifyPublished } from '../scripts/release-candidate.mjs';
+
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+const write = (root: string, file: string, content = 'fixture payload\n') => {
+  fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+  fs.writeFileSync(path.join(root, file), content);
+};
+function candidate() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-release-candidate-'));
+  roots.push(root);
+  const source = path.join(root, 'source');
+  const platform = path.join(root, 'platform');
+  const main = path.join(root, 'main');
+  const version = '1.2.3-test';
+  write(source, 'package.json', JSON.stringify({ version }));
+  write(source, 'package-lock.json', '{}');
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: source, encoding: 'utf8' }).trim();
+  git('init', '-q'); git('add', '.'); git('commit', '-qm', 'fixture source');
+  const commit = sourceCommit(source);
+  for (const file of ['LICENSE', 'THIRD_PARTY_NOTICES.txt', 'licenses/node.txt', 'licenses/kernel.txt',
+    'node', 'bin/codegraph', 'lib/kernel/codegraph-kernel.node', 'lib/dist/index.js', 'lib/dist/index.d.ts',
+    'lib/dist/nested/api.d.ts', 'lib/dist/bin/codegraph.js', 'lib/dist/db/schema.sql', 'lib/dist/viewer/index.html',
+    'lib/dist/extraction/wasm/tree-sitter-typescript.wasm', 'lib/npm-shim.js', 'lib/npm-sdk.js', 'lib/README.md']) write(platform, file);
+  write(platform, 'lib/package.json', JSON.stringify({ version }));
+  fs.chmodSync(path.join(platform, 'lib/npm-shim.js'), 0o755);
+  write(platform, 'lib/node_modules/fixture-dependency/package.json', '{"name":"fixture-dependency","version":"1.0.0"}');
+  write(platform, 'lib/node_modules/fixture-dependency/index.js', 'module.exports = 1;');
+  write(platform, 'lib/kernel/build.json', JSON.stringify({
+    source_commit: commit, dirty: false,
+    sha256: createHash('sha256').update(fs.readFileSync(path.join(platform, 'lib/kernel/codegraph-kernel.node'))).digest('hex'),
+  }));
+  const manifest = sealBundle(source, platform, 'linux-x64', 'v24.22.1', 'node-archive-checksum', commit);
+  for (const file of Object.keys(manifest.files)) {
+    let dest: string | undefined;
+    if (file.startsWith('lib/dist/') && file.endsWith('.d.ts')) dest = file.slice(4);
+    if (['lib/npm-shim.js', 'lib/npm-sdk.js', 'lib/README.md'].includes(file)) dest = file.slice(4);
+    if (file === 'LICENSE' || file === 'THIRD_PARTY_NOTICES.txt' || file.startsWith('licenses/')) dest = file;
+    if (dest) {
+      write(main, dest, fs.readFileSync(path.join(platform, file), 'utf8'));
+      fs.chmodSync(path.join(main, dest), fs.statSync(path.join(platform, file)).mode);
+    }
+  }
+  write(main, 'release-manifest.json', JSON.stringify(manifest));
+  write(main, 'package.json', JSON.stringify({ name: '@pennixrv/codegraph', version,
+    main: 'npm-sdk.js', bin: { codegraph: 'npm-shim.js' }, types: 'dist/index.d.ts',
+    optionalDependencies: { '@pennixrv/codegraph-linux-x64': version } }));
+  write(platform, 'package.json', JSON.stringify({ name: '@pennixrv/codegraph-linux-x64', version,
+    os: ['linux'], cpu: ['x64'] }));
+  return { root, source, platform, main, version, commit };
+}
+
+describe('frozen release candidate', () => {
+  it('verifies the archive payload and the actual npm pack round trip', () => {
+    const c = candidate();
+    expect(verifyNpm(c.main, c.platform, c.commit, c.version).source_commit).toBe(c.commit);
+    // npm pack can silently omit files that exist in a staging directory.
+    for (const dir of [c.main, c.platform]) {
+      execFileSync('npm', ['pack', '--ignore-scripts', '--silent',
+        '--cache', path.join(c.root, 'cache'), '--pack-destination', c.root], { cwd: dir, encoding: 'utf8' });
+      const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+      const filename = `${pkg.name.slice(1).replace('/', '-')}-${pkg.version}.tgz`;
+      fs.rmSync(dir, { recursive: true });
+      fs.mkdirSync(dir);
+      execFileSync('tar', ['-xzf', path.join(c.root, filename), '--strip-components=1', '-C', dir]);
+    }
+    expect(verifyNpm(c.main, c.platform, c.commit, c.version).source_commit).toBe(c.commit);
+  });
+  it.each(['wrong-source', 'wrong-version', 'wrong-target'])('rejects %s even with an unchanged file inventory', kind => {
+    const c = candidate();
+    expect(() => verifyBundle(c.platform,
+      kind === 'wrong-source' ? 'another-commit' : c.commit,
+      kind === 'wrong-version' ? '9.9.9' : c.version,
+      kind === 'wrong-target' ? 'linux-arm64' : 'linux-x64')).toThrow(/Wrong source/);
+  });
+  it.each(['LICENSE', 'THIRD_PARTY_NOTICES.txt', 'licenses/node.txt', 'licenses/kernel.txt',
+    'lib/kernel/codegraph-kernel.node'])('rejects missing %s, even if the inventory is rewritten', file => {
+    const c = candidate();
+    fs.rmSync(path.join(c.platform, file));
+    const manifestPath = path.join(c.platform, 'release-manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    manifest.files = inventory(c.platform);
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    expect(() => verifyBundle(c.platform, c.commit, c.version, 'linux-x64')).toThrow(/Missing release payload or license/);
+  });
+  it('rejects stale declarations from a different build of the same version', () => {
+    const c = candidate();
+    write(c.main, 'dist/nested/api.d.ts', 'stale declarations');
+    expect(() => verifyNpm(c.main, c.platform, c.commit, c.version)).toThrow(/declarations/);
+  });
+  it('rejects absent platform dependency and leaves existing managed refusal to the launchers', () => {
+    const c = candidate();
+    write(c.main, 'package.json', JSON.stringify({ version: c.version }));
+    expect(() => verifyNpm(c.main, c.platform, c.commit, c.version)).toThrow(/platform dependency/);
+  });
+  it('rejects dirty source and a kernel stamped from a different source', () => {
+    const c = candidate();
+    write(c.source, 'package-lock.json', '{"changed":true}');
+    expect(() => sourceCommit(c.source)).toThrow(/Tracked source changes/);
+    const manifestPath = path.join(c.platform, 'release-manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    manifest.inputs.kernel.source_commit = 'old-source';
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest));
+    expect(() => verifyBundle(c.platform, c.commit, c.version, 'linux-x64')).toThrow(/Kernel/);
+  });
+  it('rejects untracked source files but permits native candidate reports', () => {
+    const c = candidate();
+    write(c.source, '.trellis-delegation/attempt/result.json', '{}');
+    expect(sourceCommit(c.source)).toBe(c.commit);
+    write(c.source, 'untracked.ts');
+    expect(() => sourceCommit(c.source)).toThrow(/Untracked source/);
+  });
+  it('requires proven absence of the tag and both npm versions', async () => {
+    const c = candidate();
+    const calls: string[] = [];
+    await expect(preflight(c.source, async url => {
+      calls.push(String(url)); return new Response('', { status: 404 });
+    })).resolves.toMatchObject({ available: true });
+    expect(calls).toHaveLength(3);
+    for (const status of [200, 403, 500]) {
+      await expect(preflight(c.source, async () => new Response('', { status }))).rejects.toThrow(
+        status === 200 ? /already exists/ : /Cannot establish absence/);
+    }
+  });
+  it('checks downloaded registry bytes, not only metadata or version strings', async () => {
+    const c = candidate();
+    const tarballs = path.join(c.root, 'npm-tarballs');
+    fs.mkdirSync(tarballs);
+    for (const name of ['codegraph', 'codegraph-linux-x64']) write(tarballs, `pennixrv-${name}-${c.version}.tgz`, 'verified tarball');
+    const integrity = 'sha512-' + createHash('sha512').update('verified tarball').digest('base64');
+    const fetcher = (bytes: string) => async url => {
+      const value = String(url);
+      if (value.endsWith('.tgz')) return new Response(bytes);
+      const name = decodeURIComponent(value.split('/')[3]).replace('@pennixrv/', '');
+      return Response.json({ name: `@pennixrv/${name}`, version: c.version,
+        dist: { integrity, tarball: `https://registry.npmjs.org/${name}.tgz` } });
+    };
+    await expect(verifyPublished(c.source, c.root, fetcher('verified tarball'))).resolves.toMatchObject({ published_bytes_match: true });
+    await expect(verifyPublished(c.source, c.root, fetcher('different build, same version'))).rejects.toThrow(/Published bytes differ/);
+  });
+});

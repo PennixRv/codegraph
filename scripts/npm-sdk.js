@@ -43,6 +43,9 @@ function resolveLibrary() {
   } catch (e) {
     /* fall through to the self-healed cache */
   }
+  if (process.env.CODEGRAPH_MANAGED) {
+    throw new Error('codegraph: the managed platform package is missing; repair it through Pennix Lifecycle. Cached substitutes are disabled.');
+  }
 
   // 2) A bundle the CLI shim self-healed from GitHub Releases into the cache
   //    (issue #303). Same node/lib/bin layout as the npm package. We only REUSE a
