@@ -39,7 +39,7 @@ interface TraversalStep {
 const CALL_EDGE_KINDS: EdgeKind[] = ['calls', 'references', 'imports', 'instantiates', 'navigates'];
 
 /** One edge's site: two edges are the same only on source, target, kind and position. */
-function edgeSite(e: Edge): string {
+export function edgeSite(e: Edge): string {
   return `${e.source}|${e.target}|${e.kind}|${e.line ?? -1}|${e.column ?? -1}`;
 }
 

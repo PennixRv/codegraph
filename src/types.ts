@@ -299,7 +299,7 @@ export interface IndexHealth {
    */
   needsReindex: string[];
   /**
-   * Files with a recorded parse error and no symbols from it. Deterministic:
+   * Files with recorded parse errors, including recovered partial graphs. Deterministic:
    * they stay this way until the file (or the parser) changes.
    */
   parseErrors: string[];
@@ -367,6 +367,9 @@ export interface ExtractionError {
 
   /** Error code for categorization */
   code?: string;
+
+  /** The recovered graph is usable, but syntax errors left extraction incomplete. */
+  incomplete?: boolean;
 }
 
 /**

@@ -434,12 +434,15 @@ export function reopenReferencesThroughBarrels(
  * on the module the clause used to name. Each importer's edges through the
  * names it binds from the module go back, up through the modules that pass
  * them on in turn, with the failures parked under them. Returns the number
- * re-opened.
+ * re-opened. When `resolveEdges` is supplied, compare the original reference's
+ * answer first: local export clauses and const/object aliases can move a
+ * binding without changing a re-export statement or a definition's name.
  */
 export function reopenReferencesThroughRetargetedModules(
   queries: QueryBuilder,
   reader: ImportReader,
   modules: ReadonlyArray<{ path: string; language: Language }>,
+  resolveEdges?: (ref: UnresolvedReference) => Edge[],
 ): number {
   const barrels = modules.filter((module) => BARREL_LANGUAGES.has(module.language));
   if (barrels.length === 0) return 0;
@@ -449,11 +452,20 @@ export function reopenReferencesThroughRetargetedModules(
   // members of that (`w.run()` with `w: Widget`), by their own names, and
   // those edges follow the binding to its new target.
   const bound = new Set<string>();
+  const moved = new Set<number>();
   for (const [file, { names }] of bindings) {
     if (names.length === 0) continue;
-    for (const e of queries.getResolutionEdgesThrough(file, names)) if (!e.target.startsWith('file:')) bound.add(e.target);
+    for (const e of queries.getResolutionEdgesThrough(file, names)) {
+      if (resolveEdges) {
+        const ref = resurrectRefFromDroppedEdge(e);
+        if (!ref || resolveEdges(ref).some((now) => now.target === e.target && now.kind === e.kind &&
+          JSON.stringify(now.metadata ?? {}) === JSON.stringify(e.metadata ?? {}))) continue;
+      }
+      moved.add(e.edgeId);
+      if (!e.target.startsWith('file:')) bound.add(e.target);
+    }
   }
-  let reopened = reopenEdges(queries, bindings, () => true) + queries.reopenFailedReferences(failed);
+  let reopened = reopenEdges(queries, bindings, (e) => moved.has(e.edgeId)) + queries.reopenFailedReferences(failed);
   if (bound.size === 0) return reopened;
   const members = queries.getOutgoingEdgesFrom([...bound], ['contains']).map((edge) => edge.target);
   if (members.length === 0) return reopened;

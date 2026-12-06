@@ -108,7 +108,7 @@ describe('status reports files indexed without their symbols (#2336, #2335)', ()
     const human = run(dir, ['status']);
     expect(human.status, human.out).toBe(0);
     expect(human.out).not.toContain('Index is up to date');
-    expect(human.out).toMatch(/1 file could not be parsed/);
+    expect(human.out).toMatch(/1 file has parse errors/);
     expect(human.out).toContain('src/index.ts');
 
     const json = runJson(dir, ['status', '--json']);

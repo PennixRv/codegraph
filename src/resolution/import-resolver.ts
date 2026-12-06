@@ -3706,7 +3706,7 @@ export function reachesAmbientModule(ref: UnresolvedRef, specifier: string, decl
 }
 
 /**
- * The file's import mappings as a Python dotted reference reads them. Its
+ * The file's import mappings as a Python reference reads them. Its
  * receiver is the module the file imports under that name only where nothing
  * nearer binds the name: a parameter, a local, a `with … as` / `except … as` /
  * loop target, a `case` capture, or a lambda or comprehension variable around
@@ -3722,8 +3722,8 @@ export function reachesAmbientModule(ref: UnresolvedRef, specifier: string, decl
 export function pythonImportsInScope(ref: UnresolvedRef, imports: ImportMapping[], context: ResolutionContext): ImportMapping[] {
   if (ref.language !== 'python' || ref.referenceKind === 'imports') return imports;
   const dot = ref.referenceName.indexOf('.');
-  if (dot <= 0) return imports;
-  const receiver = ref.referenceName.slice(0, dot);
+  const receiver = dot < 0 ? ref.referenceName : ref.referenceName.slice(0, dot);
+  if (!/^[A-Za-z_]\w*$/.test(receiver)) return imports;
   // `import pkg.mod` binds `pkg`, under a mapping named after `mod`.
   const binds = (m: ImportMapping): boolean => m.localName === receiver ||
     (m.isNamespace && m.source.split('.')[0] === receiver && m.localName === m.source.split('.').pop());

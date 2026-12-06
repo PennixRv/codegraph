@@ -131,6 +131,26 @@ describe('x.m() reads x where it is written (#2953)', () => {
 });
 
 describe('a local shadows a project import in the functions around the call too (#2949)', () => {
+  it('checks the local spelling of a renamed import, not the exported name', async () => {
+    await index({
+      'lib.ts': 'export function remote() { return 1; }\n',
+      'use.ts': [
+        "import { remote as local } from './lib';",
+        'export function parameter(local: () => number) { return local(); }',
+        'export function enclosing() {',
+        '  function local() { return 2; }',
+        '  function inner() { return local(); }',
+        '  return inner();',
+        '}',
+        'export function outside() { return local(); }',
+        '',
+      ].join('\n'),
+    });
+    expect(callsFrom('parameter')).toEqual([]);
+    expect(callsFrom('enclosing::inner')).toEqual(['function enclosing::local (use.ts:4)']);
+    expect(callsFrom('outside')).toEqual(['function remote (lib.ts:1)']);
+  });
+
   it('links each call to the binding in scope where it is written', async () => {
     await index({
       'lib.ts': "export function skipString(j: number): number { return j + 1; }\n",

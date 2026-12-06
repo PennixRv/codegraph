@@ -40,6 +40,65 @@ afterEach(() => {
 const PKG = { 'pkg/__init__.py': '', 'pkg/corpus.py': 'def corpus_pass(root):\n    return root\n' };
 
 describe('an aliased module import inside a function (#2600)', () => {
+  it('does not let name matching restore an unaliased import hidden by a parameter', async () => {
+    expect(await calls({
+      'lib.py': 'def remote():\n    return 1\n',
+      'use.py': 'from lib import remote\n\ndef parameter(remote):\n    return remote()\n',
+    }, 'parameter')).toEqual([]);
+  });
+
+  it('keeps a same-file declaration behind a parameter, but retains legitimate local calls', async () => {
+    const files = {
+      'use.py': [
+        'def remote():',
+        '    return 1',
+        'def parameter(remote):',
+        '    return remote()',
+        'def enclosing():',
+        '    def remote():',
+        '        return 2',
+        '    return remote()',
+        '',
+      ].join('\n'),
+    };
+    expect(await calls(files, 'parameter')).toEqual([]);
+    cg?.close(); cg = null; fs.rmSync(tempDir, { recursive: true, force: true });
+    expect(await calls(files, 'enclosing')).toEqual(['remote@use.py']);
+  });
+
+  it('keeps a bare from-import behind a parameter or nested function of its local name', async () => {
+    const files = {
+      'lib.py': 'def remote():\n    return 1\n',
+      'use.py': [
+        'from lib import remote as local',
+        'def parameter(local):',
+        '    return local()',
+        'def enclosing():',
+        '    def local():',
+        '        return 2',
+        '    def inner():',
+        '        return local()',
+        '    return inner()',
+        'def outside():',
+        '    return local()',
+        'def register(fn):',
+        '    return fn',
+        'def value(local):',
+        '    return register(local)',
+        '',
+      ].join('\n'),
+    };
+    expect(await calls(files, 'parameter')).toEqual([]);
+    cg?.close(); cg = null; fs.rmSync(tempDir, { recursive: true, force: true });
+    expect(await calls(files, 'inner')).toEqual(['local@use.py']);
+    cg?.close(); cg = null; fs.rmSync(tempDir, { recursive: true, force: true });
+    expect(await calls(files, 'outside')).toEqual(['remote@lib.py']);
+    cg?.close(); cg = null; fs.rmSync(tempDir, { recursive: true, force: true });
+    expect(await calls(files, 'value')).toEqual(['register@use.py']);
+    const value = cg!.getNodesByKind('function').find((n) => n.name === 'value')!;
+    expect(cg!.getOutgoingEdges(value.id).some((edge) => cg!.getNode(edge.target)?.filePath === 'lib.py')).toBe(false);
+  });
+
   it.each([
     ['a function', 'def check():\n    import pkg.corpus as CP\n    return CP.corpus_pass("x")\n'],
     ['a method', 'class T:\n    def check(self):\n        import pkg.corpus as CP\n        return CP.corpus_pass("x")\n'],

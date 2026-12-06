@@ -1082,7 +1082,8 @@ export class TreeSitterExtractor {
       // kernel reads the same (kernel/index.ts and the parse worker's transport).
       this.unresolvedReferences.push(...commonJsRequireRefs(this.filePath, this.source, this.language));
 
-      // hasError is routine for several grammars; warn only when no symbols survived.
+      // hasError is routine for several grammars. C++ recovery must also
+      // report partial graphs rather than treating surviving symbols as proof of completeness.
       // (A re-export's import of its module is none: a barrel whose other lines
       // failed to parse has lost what it passes on.)
       const symbolCount = this.nodes.filter((n) => n.kind !== 'file').length - this.reExportImports;
@@ -1093,7 +1094,29 @@ export class TreeSitterExtractor {
             `the file is indexed but contributes nothing to the graph`,
           severity: 'warning',
           code: 'parse_error',
+          ...(this.language === 'cpp' ? { incomplete: true } : {}),
         });
+      } else if (this.language === 'cpp' && this.tree.rootNode.hasError) {
+        const pending = [this.tree.rootNode];
+        while (pending.length > 0) {
+          const node = pending.pop()!;
+          if (node.type === 'ERROR' || node.isMissing) {
+            this.errors.push({
+              message: `${this.filePath}: partial parse — ${node.isMissing ? `missing ${node.type}` : 'syntax ERROR'}; recovered graph is incomplete`,
+              filePath: this.filePath,
+              line: node.startPosition.row + 1,
+              column: node.startPosition.column,
+              severity: 'warning',
+              code: 'parse_error',
+              incomplete: true,
+            });
+          } else {
+            for (let i = node.childCount - 1; i >= 0; i--) {
+              const child = node.child(i);
+              if (child?.hasError || child?.isMissing) pending.push(child);
+            }
+          }
+        }
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error);

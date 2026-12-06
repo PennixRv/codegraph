@@ -775,6 +775,31 @@ export function pythonReceiverBinding(name: string, ref: UnresolvedRef, context:
   return 'module';
 }
 
+/** A bare Python reference cannot escape a nearer binding through a name-match fallback. */
+export function isPythonReferenceShadowedByBinding(result: ResolvedRef, ref: UnresolvedRef, context: ResolutionContext): boolean {
+  if (ref.language !== 'python' || ref.referenceKind === 'imports' || !/^[A-Za-z_]\w*$/.test(ref.referenceName)) return false;
+  if (ref.referenceKind === 'calls' && pythonCallShape(ref, context)?.kind !== 'bare') return false;
+  const name = ref.referenceName;
+  const target = context.getNodeById?.(result.targetNodeId);
+  // A fixture parameter deliberately records a dependency on its provider.
+  if (target && isFixtureInReach(target, ref.filePath, context)) return false;
+  if (pythonStatementBindsAt(name, ref, context)) return true;
+  const { functions, innermost, parent } = pythonFunctionIndex(ref.filePath, context);
+  for (let i = innermost[ref.line] ?? -1; i >= 0; i = parent[i]!) {
+    const fn = functions[i]!;
+    const binding = pythonNameScan(context, `binding\0${fn.id}\0${name}`, () => pythonScopeBinding(fn, name, context));
+    if (binding === null) continue;
+    if (binding !== 'local') return false;
+    // Keep a modelled local declaration (including a lambda binding), but
+    // never substitute one for a parameter or a value in a nearer function.
+    if (pythonScopeText(fn, context).params.includes(name)) return true;
+    const scope = target && lexicalScopeOf(target, context);
+    return !target || target.filePath !== ref.filePath || target.name !== name ||
+      scope?.start !== fn.startLine || scope.end !== fn.endLine;
+  }
+  return false;
+}
+
 /**
  * A file's functions and methods, the innermost one around each line (-1 for
  * none) and the one around each function's own `def` line, built once per file.
@@ -14586,7 +14611,10 @@ export function isImportShadowedByJsBinding(result: ResolvedRef, ref: Unresolved
   if (member && ref.referenceKind !== 'calls') return false;
   const target = context.getNodeById?.(result.targetNodeId);
   // (A parameter or local is a value: it hides no interface or type alias, `let coords: Bounds`.)
-  if (!target || (!member && target.name !== name) || target.kind === 'interface' || target.kind === 'type_alias') return false;
+  if (!target || target.kind === 'interface' || target.kind === 'type_alias') return false;
+  // A renamed import binds its local spelling, not the target's exported name.
+  if (!member && target.name !== name &&
+      context.getImportMappings?.(ref.filePath, ref.language)?.some((m) => m.localName === name) !== true) return false;
   if (member && context.getImportMappings?.(ref.filePath, ref.language)?.some((m) => m.localName === name) !== true) return false;
   // No function binds a name its file never does (read once per file and name).
   if (!isLocallyBoundJsName(name, ref.filePath, context)) return false;

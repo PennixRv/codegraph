@@ -584,6 +584,8 @@ codegraph status --project-only --strict --json
 
 This checks the exact directory without borrowing an ancestor's index. A missing, incomplete or stale index fails the strict check; JSON identifies the project, index path and pending changes, including unstaged deletions. A schema newer than this runtime supports is refused before migrations or repairs; use a compatible newer runtime rather than rebuilding the index to bypass the refusal. Status and MCP freshness measurements do not repair or migrate the database. Creating or rebuilding an index remains a separate, explicitly authorized operation.
 
+C++ syntax recovery keeps the symbols it can extract, but records parse diagnostics and marks the index `partial`. Surviving symbols do not make `status --strict` pass. `codegraph files --json` includes the diagnostics, with `incomplete: true` on an incomplete parse; SDK and MCP status expose the same partial state. Fixing the source and syncing clears the diagnostics and restores `complete` when no other completeness failure remains. Older extraction versions require an explicitly authorized rebuild to acquire the new diagnostics for unchanged files; sync alone re-reads changed files.
+
 Read commands without `--project-only` retain normal ancestor discovery. `codegraph uninit [path]` is deliberately different: it removes only the index at that exact path (or the current directory), never an ancestor's. Running it in an unindexed linked checkout, submodule or source subdirectory leaves the parent index intact. Pass the initialized project root explicitly when removal is intended.
 
 When the CLI re-execs Node to apply its WASM runtime flags, its launcher forwards `SIGINT` and `SIGTERM` to the owned child process group on Linux and waits for the child to close. A group that does not stop within five seconds is killed. Cancellation returns a nonzero status; it does not mark an interrupted index complete.
@@ -661,6 +663,10 @@ cg.watch();   // auto-sync on file changes
 cg.unwatch(); // stop watching
 cg.close();
 ```
+
+`getCallers` and `getCallees` count neighbouring nodes (symbols or files) connected by `calls`, `references`, `imports`, `instantiates` or `navigates`; each row retains its representative `edge.kind`. They do not count runtime invocations. Use `getCallSites(id, 'callers' | 'callees')` for every eligible relationship and recorded position between each pair. CLI JSON lists the relationship kinds and all edges; MCP labels non-call uses instead of presenting imports as calls. Impact edges retain distinct line/column coordinates even when one caller uses the same symbol twice on one line.
+
+Incremental sync re-evaluates imported bindings when a module's alias or local export changes, even if its set of declared names stays the same. It replaces the old relationships rather than retaining both targets, and preserves legitimate import edges.
 
 Lower-level building blocks are exported from the same entry point for callers
 that drive the graph directly: `DatabaseConnection`, `QueryBuilder`,

@@ -935,7 +935,7 @@ export class CodeGraph {
                 code: 'index_partial',
               });
             } else {
-              this.queries.setMetadata('index_state', 'complete');
+              this.queries.setMetadata('index_state', result.errors.some((e) => e.incomplete) ? 'partial' : 'complete');
               if (discovered !== undefined) {
                 this.queries.setMetadata('index_files_discovered', String(discovered));
                 this.queries.setMetadata('index_files_accounted', String(accounted));
@@ -1599,7 +1599,7 @@ export class CodeGraph {
             );
             if (process.env.CODEGRAPH_SYNTH_TIMINGS) console.error(`[phase-timing] sync-name-matched-imports: ${Date.now() - tNamed}ms (${nameMatched} refs re-opened)`);
 
-            // A module whose `export … from` points elsewhere now, or passes
+            // A module whose re-export or alias points elsewhere now, or passes
             // a name on no longer: `export { foo } from './a'` made `'./b'`
             // keeps `import { foo } from './index'` on `a.ts` (#2978). The
             // barrel declares nothing of `foo`, so no delta names it, and the
@@ -1608,12 +1608,13 @@ export class CodeGraph {
             // took. What they bind through it goes back for the sweep, after
             // that pass has read the bindings it is about.
             const tRetargeted = Date.now();
-            const retargeted = (result.reExportsChangedFilePaths ?? []).flatMap((filePath) => {
+            const retargeted = modified.flatMap((filePath) => {
               const file = this.queries.getFileByPath(filePath);
               return file ? [{ path: filePath, language: file.language }] : [];
             });
             const throughRetargeted = retargeted.length === 0 ? 0
-              : reopenReferencesThroughRetargetedModules(this.queries, importReader, retargeted);
+              : reopenReferencesThroughRetargetedModules(this.queries, importReader, retargeted,
+                (ref) => this.resolver.resolveEdgesNow(ref));
             if (process.env.CODEGRAPH_SYNTH_TIMINGS) console.error(`[phase-timing] sync-retargeted-modules: ${Date.now() - tRetargeted}ms (${throughRetargeted} refs re-opened)`);
           } else {
             // No git info — use batched resolution to avoid OOM
@@ -1893,8 +1894,20 @@ export class CodeGraph {
         // A killed full index leaves this marker at `indexing`. Sync repairs
         // missing files, pending refs, and (on open) dropped indexes, so a
         // successful recovery must also close the metadata state (#1556).
-        if (fullReconcile && this.getIndexState() === 'indexing') {
-          try { this.queries.setMetadata('index_state', 'complete'); } catch { /* advisory */ }
+        if (fullReconcile || filesChanged || result.filesRemoved > 0) {
+          const state = this.getIndexState();
+          const incomplete = this.queries.getFilesWithoutNodesOrWithErrors()
+            .some((file) => file.errors?.some((e) => e.incomplete));
+          const accounted = this.queries.getMetadata('index_files_accounted');
+          const discovered = this.queries.getMetadata('index_files_discovered');
+          // A parse-only partial recovers when repaired. Do not clear a scan
+          // shortfall or a failed run merely because its surviving files parse.
+          if (state === 'complete' || state === 'partial' || (fullReconcile && state === 'indexing')) {
+            if (incomplete || ((result.failedFilePaths?.length ?? 0) === 0 &&
+                (state !== 'partial' || (accounted !== null && accounted === discovered)))) {
+              try { this.queries.setMetadata('index_state', incomplete ? 'partial' : 'complete'); } catch { /* advisory */ }
+            }
+          }
         }
 
         this.orchestrator.finishGitIndexState(gitState, fullReconcile, result.failedFilePaths);
@@ -2212,8 +2225,8 @@ export class CodeGraph {
    * Completeness of the last full index run. `'complete'` is the only good
    * state. `'indexing'` after the fact means a run was killed mid-index (OOM,
    * SIGKILL, liveness watchdog) and the on-disk index is truncated;
-   * `'partial'` means the run finished but silently dropped files
-   * (discovered > indexed+skipped+errored); `'failed'` means it reported
+   * `'partial'` means the run dropped files or retained incomplete parses;
+   * `'failed'` means it reported
    * failure. `null` = index predates this marker. Surfaced by
    * `codegraph status`.
    */
@@ -3015,7 +3028,7 @@ export class CodeGraph {
         if (errors.length === 0) needsReindex.push(file.path);
         else if (errors.some((e) => e.severity === 'error' || e.code === 'parse_error')) parseErrors.push(file.path);
       } else if (errors.some((e) => e.code === 'parse_error')) {
-        // Parsed, but the tree had errors and no symbols survived.
+        // Parsed with errors; some symbols may have survived in a partial graph.
         parseErrors.push(file.path);
       }
     }
@@ -3111,10 +3124,12 @@ export class CodeGraph {
 
   /**
    * Get callers of a function/method
+   * One row per neighbour across calls, references, imports, instantiates and
+   * navigates; edge.kind identifies the relationship, not a runtime invocation.
    *
    * @param nodeId - ID of the function/method node
    * @param maxDepth - Maximum depth to traverse (default: 1)
-   * @returns Array of nodes that call this function
+   * @returns Neighbours and their representative edges; getCallSites retains all positions
    */
   getCallers(nodeId: string, maxDepth: number = 1): Array<{ node: Node; edge: Edge }> {
     return this.traverser.getCallers(nodeId, maxDepth);
@@ -3122,10 +3137,11 @@ export class CodeGraph {
 
   /**
    * Get callees of a function/method
+   * Uses the same relationship kinds and one-row-per-neighbour contract as getCallers.
    *
    * @param nodeId - ID of the function/method node
    * @param maxDepth - Maximum depth to traverse (default: 1)
-   * @returns Array of nodes called by this function
+   * @returns Neighbours and their representative edges
    */
   getCallees(nodeId: string, maxDepth: number = 1): Array<{ node: Node; edge: Edge }> {
     return this.traverser.getCallees(nodeId, maxDepth);

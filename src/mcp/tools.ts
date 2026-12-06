@@ -58,7 +58,7 @@ import { findDynamicBoundaries, type BoundarySite } from '../graph/dynamic-bound
 import { countImplementers } from '../graph/type-hierarchy';
 import { describeSynthesizedHop } from '../graph/synthesized-hop';
 import { callSiteLines, formatCallSiteLines } from '../graph/call-sites';
-import { DEFAULT_IMPACT_MAX_EDGES, DEFAULT_IMPACT_MAX_NODES, type CallSiteRow } from '../graph/traversal';
+import { DEFAULT_IMPACT_MAX_EDGES, DEFAULT_IMPACT_MAX_NODES, edgeSite, type CallSiteRow } from '../graph/traversal';
 import { isCopybookInclude, MAX_COPYBOOK_INCLUDES, type NamedCopybook } from '../graph/cobol-copybooks';
 import { groupFilesByPackage, packageGroupTitle, packageListingTitle } from '../graph/owning-package';
 import {
@@ -3457,9 +3457,11 @@ export class ToolHandler {
           if (c.recursive) recursive.add(c.node.id);
           callers.push(c.node);
           answerPaths.add(c.node.filePath);
-          const label = this.edgeLabel(c.edges[0]!);
-          if (label) labels.set(c.node.id, label);
         }
+      }
+      for (const [id, edges] of sites) {
+        const label = this.edgeLabel(edges);
+        if (label) labels.set(id, label);
       }
       const locations = new Map(callers.map((n) => [n.id, this.callSiteLocation(n, sites.get(n.id) ?? [])]));
       return { callers, labels, locations, recursive };
@@ -3531,21 +3533,25 @@ export class ToolHandler {
     // Callees are listed at their own declarations, where a call leads; a
     // symbol that calls itself is one of them (#2909).
     const collect = (defNodes: Node[]) => {
-      const seen = new Set<string>();
+      const sites = new Map<string, Edge[]>();
       const callees: Node[] = [];
       const labels = new Map<string, string>();
       const recursive = new Set<string>();
       for (const node of defNodes) {
         for (const c of cg.getCallSites(node.id, 'callees')) {
-          if (!seen.has(c.node.id)) {
-            seen.add(c.node.id);
+          const known = sites.get(c.node.id);
+          if (known) known.push(...c.edges);
+          else {
+            sites.set(c.node.id, [...c.edges]);
             if (c.recursive) recursive.add(c.node.id);
             callees.push(c.node);
             answerPaths.add(c.node.filePath);
-            const label = this.edgeLabel(c.edges[0]!);
-            if (label) labels.set(c.node.id, label);
           }
         }
+      }
+      for (const [id, edges] of sites) {
+        const label = this.edgeLabel(edges);
+        if (label) labels.set(id, label);
       }
       return { callees, labels, recursive };
     };
@@ -3631,7 +3637,7 @@ export class ToolHandler {
             truncated = true;
             continue;
           }
-          const key = `${e.source}->${e.target}:${e.kind}`;
+          const key = edgeSite(e);
           if (!seenEdges.has(key)) {
             if (mergedEdges.length >= DEFAULT_IMPACT_MAX_EDGES) {
               truncated = true;
@@ -8626,9 +8632,14 @@ export class ToolHandler {
     lines.push(`**Backend:** node:sqlite (Node built-in) — full WAL + FTS5`);
     lines.push(
       `**Index built with:** ${indexBuildLabel}`,
+      `**Index state:** ${cg.getIndexState() ?? 'unknown'}`,
       `**Running CodeGraph:** ${formatRunningVersion()}`,
       `**Re-index recommended:** ${reindexRecommended ? 'yes — the user can run `codegraph index`' : 'no'}`,
     );
+    const health = cg.getIndexHealth();
+    if (health.parseErrors.length > 0) {
+      lines.push(`**Parse errors:** ${health.parseErrors.length} files; the graph may be incomplete — ${health.parseErrors.slice(0, 3).join(', ')}${health.parseErrors.length > 3 ? ', …' : ''}. Use \`codegraph files --json\` for diagnostics.`);
+    }
 
     // Effective journal mode. 'wal' ⇒ concurrent reads never block on a writer;
     // anything else ⇒ they can ("database is locked"). node:sqlite supports WAL
@@ -9089,13 +9100,16 @@ export class ToolHandler {
    * showing "via callback registration" tells the agent this is where the
    * callback is WIRED, not where it's invoked.
    */
-  private edgeLabel(edge: Edge): string | null {
-    if (edge.kind === 'calls') return null;
-    if (edge.metadata?.fnRef === true) return 'callback registration';
-    if (edge.kind === 'instantiates') return 'instantiation';
-    if (edge.kind === 'imports') return 'import';
-    if (edge.kind === 'references') return 'reference';
-    return edge.kind;
+  private edgeLabel(edges: readonly Edge[]): string | null {
+    if (edges.every((edge) => edge.kind === 'calls')) return null;
+    return [...new Set(edges.map((edge) => {
+      if (edge.metadata?.fnRef === true) return 'callback registration';
+      if (edge.kind === 'calls') return 'call';
+      if (edge.kind === 'instantiates') return 'instantiation';
+      if (edge.kind === 'imports') return 'import';
+      if (edge.kind === 'references') return 'reference';
+      return edge.kind;
+    }))].join(', ');
   }
 
   private formatImpact(symbol: string, impact: Subgraph): string {
@@ -9110,6 +9124,15 @@ export class ToolHandler {
       lines.push('> Result truncated to protect the MCP process on a high-fanout graph. Narrow with `file` or reduce `depth`.', '');
     }
 
+    const sitesBySource = new Map<string, string[]>();
+    for (const edge of impact.edges) {
+      if (edge.kind === 'contains' || edge.line === undefined) continue;
+      const site = `${edge.kind} at ${edge.line}${edge.column === undefined ? '' : `:${edge.column}`}`;
+      const sites = sitesBySource.get(edge.source) ?? [];
+      sites.push(site);
+      sitesBySource.set(edge.source, sites);
+    }
+
     // Group by file
     const byFile = new Map<string, Node[]>();
     for (const node of impact.nodes.values()) {
@@ -9121,7 +9144,10 @@ export class ToolHandler {
     for (const [file, nodes] of byFile) {
       lines.push(`**${file}:**`);
       // Compact: inline list
-      const nodeList = nodes.map(n => `${n.name}:${n.startLine}`).join(', ');
+      const nodeList = nodes.map((n) => {
+        const sites = sitesBySource.get(n.id) ?? [];
+        return `${n.name}:${n.startLine}${sites.length ? ` (${[...new Set(sites)].join(', ')})` : ''}`;
+      }).join(', ');
       lines.push(nodeList);
       lines.push('');
     }

@@ -72,6 +72,7 @@ import { BROWSER_ENV, DEFAULT_UI_PORT } from '../ui-server/constants';
 import type { UiServerHandle } from '../ui-server';
 import { lookupSymbolNodes, describeSymbolNode, groupDefinitions } from '../graph/symbol-lookup';
 import { callSiteLines, formatCallSiteLines } from '../graph/call-sites';
+import { edgeSite } from '../graph/traversal';
 import { goPackageReaderFor } from '../graph/go-package';
 import { groupFilesByPackage, packageGroupTitle, packageListingTitle } from '../graph/owning-package';
 import { buildTypeHierarchy, canHaveHierarchy, MAX_DESCENDANTS, MAX_DESCENDANT_DEPTH } from '../graph/type-hierarchy';
@@ -1162,8 +1163,8 @@ function describeFilesMissingSymbols(health: { needsReindex: string[]; parseErro
   const unparsed = health.parseErrors.length;
   if (unparsed > 0) {
     lines.push(
-      `${formatNumber(unparsed)} ${unparsed === 1 ? 'file could not be parsed, so its symbols are' : 'files could not be parsed, so their symbols are'} ` +
-      `missing: ${samplePaths(health.parseErrors)} ${dash} "codegraph files --json" shows the errors`
+      `${formatNumber(unparsed)} ${unparsed === 1 ? 'file has' : 'files have'} parse errors; the graph may be incomplete: ` +
+      `${samplePaths(health.parseErrors)} ${dash} "codegraph files --json" shows the errors`
     );
   }
   return lines;
@@ -1297,7 +1298,7 @@ program
             reindexRecommended: reindexRecommended || frameworkChanges !== null,
             // { added, removed } frameworks since the last full index, or null.
             frameworksChangedSinceIndex: frameworkChanges,
-            // 'complete' | 'partial' (files silently dropped) | 'indexing'
+            // 'complete' | 'partial' (files dropped or incomplete parsing) | 'indexing'
             // (a run was killed mid-index — the index is truncated) |
             // 'failed' | null (predates the marker).
             state: indexState,
@@ -1308,8 +1309,8 @@ program
             // Files stored without their symbols (e.g. while their grammar
             // could not load, #2335); the next sync re-indexes them.
             filesNeedingReindex: health.needsReindex.length,
-            // Files with a recorded parse error and no symbols from it
-            // (#2336); unchanged until the file or the parser changes.
+            // Files with recorded parse errors, including recovered partial graphs;
+            // unchanged until the file or the parser changes.
             filesWithParseErrors: health.parseErrors.length,
           },
         }));
@@ -1329,7 +1330,7 @@ program
       } else if (indexState === 'indexing') {
         warn('The last index run never finished (killed mid-index?) — the index is truncated. Re-run "codegraph index".');
       } else if (indexState === 'partial') {
-        warn('The last index run silently dropped files — the index is partial. Re-run "codegraph index".');
+        warn('The index is partial: files were dropped or parsing was incomplete. Check "codegraph files --json" and re-run index or sync after repair.');
       } else if (indexState === 'failed') {
         warn('The last index run failed — results may be incomplete. Re-run "codegraph index".');
       }
@@ -2565,9 +2566,7 @@ for (const direction of ['callers', 'callees'] as const) {
               for (const row of cg.getCallSites(target.id, direction)) {
                 nodes.set(row.node.id, row.node);
                 if (row.recursive) recursive.add(row.node.id);
-                for (const edge of row.edges) {
-                  edges.set(`${edge.source}|${edge.target}|${edge.kind}|${edge.line ?? -1}|${edge.column ?? -1}`, edge);
-                }
+                for (const edge of row.edges) edges.set(edgeSite(edge), edge);
               }
             }
             return { group, nodes: [...nodes.values()], edges: [...edges.values()], recursive };
@@ -2705,7 +2704,7 @@ program
             const impact = cg.getImpactRadius(target.id, depth);
             truncated ||= impact.truncated === true;
             for (const [id, node] of impact.nodes) nodes.set(id, node);
-            for (const edge of impact.edges) edges.set(`${edge.source}->${edge.target}:${edge.kind}`, edge);
+            for (const edge of impact.edges) edges.set(edgeSite(edge), edge);
           }
           return { group, nodes, edges, truncated };
         });

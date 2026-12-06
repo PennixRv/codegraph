@@ -60,6 +60,7 @@ const files: Record<string, string> = {
     '}',
     '',
   ].join('\n'),
+  'src/top.ts': "import { factorial } from './math';\nfactorial(2);\n",
   'src/math.ts': [
     'export function factorial(n: number): number {',
     '  return n <= 1 ? 1 : n * factorial(n - 1);',
@@ -154,6 +155,34 @@ describe('call sites of a symbol (#2909)', () => {
 });
 
 describe('codegraph callers / callees', () => {
+  it('counts neighbour rows without deleting their distinct import and call relationships', async () => {
+    const out = JSON.parse(cli('callers', 'factorial', '--json'));
+    expect(out.total).toBe(out.callers.length);
+    const top = out.callers.find((row: { filePath: string }) => row.filePath === 'src/top.ts');
+    expect(top.relationships.sort()).toEqual(['calls', 'imports']);
+    expect(top.lines).toEqual([1, 2]);
+    const text = await tool('codegraph_callers', { symbol: 'factorial' });
+    expect(text).toMatch(/src\/top.ts:1, 2 — via (import, call|call, import)/);
+    expect(cli('callers', 'factorial')).toContain('[imports]');
+  });
+
+  it('keeps both same-line coordinates in CLI impact and exposes them in MCP impact', async () => {
+    const target = named('factorial', 'src/math.ts');
+    const caller = named('tally', 'src/math.ts');
+    const sdk = cg.getImpactRadius(target.id, 2).edges
+      .filter((e) => e.source === caller.id && e.target === target.id && e.kind === 'calls');
+    expect(sdk).toHaveLength(2);
+    expect(new Set(sdk.map((e) => e.column)).size).toBe(2);
+    const out = JSON.parse(cli('impact', 'factorial', '--json'));
+    const edges = out.definitions[0].edges
+      .filter((e: { source: string; target: string; kind: string }) =>
+        e.source === caller.id && e.target === target.id && e.kind === 'calls');
+    expect(edges).toEqual(sdk);
+    expect(out.definitions[0].edgeCount).toBe(cg.getImpactRadius(target.id, 2).edges.length);
+    const text = await tool('codegraph_impact', { symbol: 'factorial', depth: 2 });
+    for (const edge of sdk) expect(text).toContain(`calls at ${edge.line}:${edge.column}`);
+  });
+
   it('prints a caller at the lines it calls from, and a recursive one as calling itself', () => {
     const text = cli('callers', 'Logger.log');
     expect(text).toMatch(/method\s+build\n\s+src\/report\.ts:9, 10\n/);
