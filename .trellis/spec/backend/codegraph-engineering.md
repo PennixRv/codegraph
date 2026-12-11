@@ -30,4 +30,4 @@ Vitest workspace 区分 engine（Node）与 ui（jsdom／browser resolution）�
 
 语言／框架的深度验证方法与历史案例按需看 `docs/design/dynamic-dispatch-coverage-playbook.md`、`docs/design/callback-edge-synthesis.md` 和 `docs/benchmarks/`；这些材料不自行授权真实模型、外部项目写入或跨设备操作。普通安装、配置与进程修复采用对应确定性回归。
 
-本 fork `.github/workflows/release.yml` 从正式维护引用 dispatch，检查测试和 Linux x64 kernel，构建自带运行时载荷、生成 SHA256SUMS、创建 GitHub Release 并发布 scoped npm shim／平台包。不能直接 npm publish 源 package 代替 bundle。按当前任务批准选择未占用版本，回读实际 tag／资产／摘要与 npm 内容，禁止覆盖已有不可变发行。CHANGELOG 的 Unreleased 由原生 prepare-release.mjs 在 CI 提升；以实际 CI 和发行结果判定发布完成。
+本 fork `.github/workflows/release.yml` 从正式维护引用 dispatch，检查测试和 Linux x64 kernel，构建自带运行时的制品并生成 `SHA256SUMS`。打包、证明和发布分别运行；证明或发布失败时重跑原运行的失败作业，继续使用该运行已核验的制品。npm 先发布平台包，再发布入口包；已存在的包只有在来源证明存在、实际下载字节与本次制品一致时才能跳过。两个包回读通过后才创建 GitHub Release。不能用源码目录代替打包制品，也不能覆盖既有 npm 版本或 Git 标签。`CHANGELOG.md` 的 `Unreleased` 由 `prepare-release.mjs` 在 CI 提升；以实际发布和回读结果判定完成。

@@ -195,23 +195,36 @@ export async function preflight(root, fetcher = fetch) {
   return { version, available: true };
 }
 
+const npmPackages = ['codegraph-linux-x64', 'codegraph'];
+
+export async function npmPublication(root, release, name, fetcher = fetch) {
+  const version = readJson(path.join(root, 'package.json')).version;
+  if (!npmPackages.includes(name)) throw new Error(`Unknown npm release package: ${name}`);
+  const response = await fetcher(`https://registry.npmjs.org/${encodeURIComponent(`@pennixrv/${name}`)}/${encodeURIComponent(version)}`,
+    { signal: AbortSignal.timeout(30_000) });
+  if (response.status === 404) return 'missing';
+  requireValue(response.ok, `Cannot read published ${name}@${version}: HTTP ${response.status}`);
+  const metadata = await response.json();
+  requireValue(metadata.name === `@pennixrv/${name}` && metadata.version === version, 'Wrong registry candidate');
+  requireValue(metadata.dist?.attestations?.provenance?.predicateType === 'https://slsa.dev/provenance/v1',
+    `Missing npm provenance for ${name}@${version}`);
+  const url = new URL(metadata.dist.tarball);
+  requireValue(url.protocol === 'https:' && url.hostname === 'registry.npmjs.org', 'Unexpected registry tarball origin');
+  const tarball = await fetcher(url, { signal: AbortSignal.timeout(60_000) });
+  requireValue(tarball.ok, `Cannot read published tarball ${name}: HTTP ${tarball.status}`);
+  const actual = createHash('sha512').update(Buffer.from(await tarball.arrayBuffer())).digest('base64');
+  const expected = createHash('sha512').update(fs.readFileSync(
+    path.join(release, 'npm-tarballs', `pennixrv-${name}-${version}.tgz`))).digest('base64');
+  requireValue(actual === expected && metadata.dist.integrity === `sha512-${expected}`,
+    `Published bytes differ from verified local ${name}@${version}`);
+  return 'published';
+}
+
 export async function verifyPublished(root, release, fetcher = fetch) {
   const version = readJson(path.join(root, 'package.json')).version;
-  for (const name of ['codegraph-linux-x64', 'codegraph']) {
-    const response = await fetcher(`https://registry.npmjs.org/${encodeURIComponent(`@pennixrv/${name}`)}/${encodeURIComponent(version)}`,
-      { signal: AbortSignal.timeout(30_000) });
-    requireValue(response.ok, `Cannot read published ${name}@${version}: HTTP ${response.status}`);
-    const metadata = await response.json();
-    requireValue(metadata.name === `@pennixrv/${name}` && metadata.version === version, 'Wrong registry candidate');
-    const url = new URL(metadata.dist.tarball);
-    requireValue(url.protocol === 'https:' && url.hostname === 'registry.npmjs.org', 'Unexpected registry tarball origin');
-    const tarball = await fetcher(url, { signal: AbortSignal.timeout(60_000) });
-    requireValue(tarball.ok, `Cannot read published tarball ${name}: HTTP ${tarball.status}`);
-    const actual = createHash('sha512').update(Buffer.from(await tarball.arrayBuffer())).digest('base64');
-    const expected = createHash('sha512').update(fs.readFileSync(
-      path.join(release, 'npm-tarballs', `pennixrv-${name}-${version}.tgz`))).digest('base64');
-    requireValue(actual === expected && metadata.dist.integrity === `sha512-${expected}`,
-      `Published bytes differ from verified local ${name}@${version}`);
+  for (const name of npmPackages) {
+    requireValue(await npmPublication(root, release, name, fetcher) === 'published',
+      `Cannot read published ${name}@${version}: HTTP 404`);
   }
   return { version, published_bytes_match: true };
 }
@@ -226,8 +239,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     else if (action === 'npm') result = verifyNpm(...args);
     else if (action === 'channels') result = verifyChannels(...args);
     else if (action === 'preflight') result = await preflight(...args);
+    else if (action === 'npm-publication') result = await npmPublication(...args);
     else if (action === 'published') result = await verifyPublished(...args);
-    else throw new Error('Usage: release-candidate.mjs source|seal|bundle|npm|channels|preflight|published <paths and candidate>');
+    else throw new Error('Usage: release-candidate.mjs source|seal|bundle|npm|channels|preflight|npm-publication|published <paths and candidate>');
     console.log(typeof result === 'string' ? result : JSON.stringify(result, null, 2));
   } catch (error) {
     console.error(`[release-candidate] ${error.message}`);

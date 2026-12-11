@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { inventory, preflight, sealBundle, sourceCommit, verifyBundle, verifyChannels, verifyNpm, verifyPublished } from '../scripts/release-candidate.mjs';
+import { inventory, npmPublication, preflight, sealBundle, sourceCommit, verifyBundle, verifyChannels, verifyNpm, verifyPublished } from '../scripts/release-candidate.mjs';
 import { npmNotices } from '../scripts/release-notices.mjs';
 
 const roots: string[] = [];
@@ -71,12 +71,15 @@ function candidate(runnable = false) {
 }
 
 describe('frozen release candidate', () => {
-  it('keeps both build jobs on the provenance source, before the documentation-only promotion', () => {
+  it('keeps build and publish on the frozen source and separates publication from building', () => {
     const workflow = fs.readFileSync(path.resolve('.github/workflows/release.yml'), 'utf8');
-    expect(workflow.match(/ref: \$\{\{ needs.prepare.outputs.source \}\}/g)).toHaveLength(2);
+    expect(workflow.match(/ref: \$\{\{ needs.prepare.outputs.source \}\}/g)).toHaveLength(3);
     expect(workflow).toContain('ref: ${{ github.sha }}');
     expect(workflow.indexOf('id: freeze')).toBeLessThan(workflow.indexOf('name: Promote release notes'));
     expect(workflow).toContain('name: release-notes');
+    expect(workflow).toMatch(/attest:\n    runs-on: ubuntu-latest\n    needs: package/);
+    expect(workflow).toMatch(/publish:\n    runs-on: ubuntu-latest\n    needs: \[prepare, attest\]/);
+    expect(workflow.indexOf('bash scripts/publish-npm.sh')).toBeLessThan(workflow.indexOf('gh release create'));
     expect(workflow).not.toContain('--clobber');
   });
   it('verifies the archive payload and the actual npm pack round trip', () => {
@@ -177,15 +180,21 @@ describe('frozen release candidate', () => {
     fs.mkdirSync(tarballs);
     for (const name of ['codegraph', 'codegraph-linux-x64']) write(tarballs, `pennixrv-${name}-${c.version}.tgz`, 'verified tarball');
     const integrity = 'sha512-' + createHash('sha512').update('verified tarball').digest('base64');
-    const fetcher = (bytes: string) => async url => {
+    const fetcher = (bytes: string, provenance = true) => async url => {
       const value = String(url);
       if (value.endsWith('.tgz')) return new Response(bytes);
       const name = decodeURIComponent(value.split('/')[3]).replace('@pennixrv/', '');
       return Response.json({ name: `@pennixrv/${name}`, version: c.version,
-        dist: { integrity, tarball: `https://registry.npmjs.org/${name}.tgz` } });
+        dist: { integrity, tarball: `https://registry.npmjs.org/${name}.tgz`,
+          attestations: provenance ? { provenance: { predicateType: 'https://slsa.dev/provenance/v1' } } : undefined } });
     };
     await expect(verifyPublished(c.source, c.root, fetcher('verified tarball'))).resolves.toMatchObject({ published_bytes_match: true });
     await expect(verifyPublished(c.source, c.root, fetcher('different build, same version'))).rejects.toThrow(/Published bytes differ/);
+    const platform = 'codegraph-linux-x64';
+    await expect(npmPublication(c.source, c.root, platform, fetcher('verified tarball'))).resolves.toBe('published');
+    await expect(npmPublication(c.source, c.root, platform, fetcher('verified tarball', false))).rejects.toThrow(/Missing npm provenance/);
+    await expect(npmPublication(c.source, c.root, platform, async () => new Response(null, {status: 404}))).resolves.toBe('missing');
+    await expect(npmPublication(c.source, c.root, platform, async () => new Response(null, {status: 500}))).rejects.toThrow(/HTTP 500/);
   });
   it('collects actual production packages, including nested dependencies but not absent optional peers', () => {
     const c = candidate();

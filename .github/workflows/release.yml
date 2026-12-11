@@ -2,8 +2,8 @@ name: Release
 
 # Freeze the dispatched source before promoting release-note documentation.
 # GitHub/npm provenance, the kernel and both channels all use github.sha.
-# Version selection and dispatch remain maintainer actions. Existing versions
-# and tags are never overwritten, including on a partially successful rerun.
+# Version selection and dispatch remain maintainer actions. Rerun the failed
+# job to reuse the same verified files; never overwrite a package or tag.
 on:
   workflow_dispatch: {}
 
@@ -89,13 +89,9 @@ jobs:
           path: codegraph-kernel/prebuilds/linux-x64/
           if-no-files-found: error
 
-  release:
+  package:
     runs-on: ubuntu-latest
     needs: [prepare, kernel]
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@v6
         with:
@@ -103,9 +99,6 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
-      - name: Upgrade npm for provenance support
-        run: npm install -g npm@11 && npm --version
       - run: npm ci
       - uses: actions/download-artifact@v4
         with:
@@ -130,12 +123,25 @@ jobs:
           ( cd release && sha256sum codegraph-linux-x64.tar.gz npm-tarballs/*.tgz > SHA256SUMS )
       - uses: actions/upload-artifact@v4
         with:
-          name: release-candidate-${{ github.run_attempt }}
+          name: release-candidate
           path: |
             release/codegraph-linux-x64.tar.gz
             release/npm-tarballs/*.tgz
             release/SHA256SUMS
           if-no-files-found: error
+
+  attest:
+    runs-on: ubuntu-latest
+    needs: package
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-candidate
+          path: release
       - name: Attest the exact verified artifacts
         uses: actions/attest-build-provenance@v4
         with:
@@ -143,47 +149,65 @@ jobs:
             release/codegraph-linux-x64.tar.gz
             release/npm-tarballs/*.tgz
             release/SHA256SUMS
-      - name: Confirm absence immediately before publication
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/release-candidate.mjs preflight "$PWD"
+
+  publish:
+    runs-on: ubuntu-latest
+    needs: [prepare, attest]
+    permissions:
+      contents: write
+      id-token: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare.outputs.source }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Upgrade npm for provenance support
+        run: npm install -g npm@11 && npm --version
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-candidate
+          path: release
       - uses: actions/download-artifact@v4
         with:
           name: release-notes
           path: /tmp/codegraph-release-notes
-      - name: Create immutable GitHub Release
+      - name: Verify signed inputs and confirm the tag is still free
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          gh release create "v$VERSION" release/codegraph-linux-x64.tar.gz release/SHA256SUMS release/npm-tarballs/*.tgz \
-            --target "$(git rev-parse HEAD)" --title "v$VERSION" --notes-file /tmp/codegraph-release-notes/codegraph-release-notes.md
+          status=0
+          git ls-remote --exit-code origin "refs/tags/v$VERSION" || status=$?
+          if [ "$status" -ne 2 ]; then
+            echo "::error::Cannot establish absence of tag v$VERSION (git exit $status)"
+            exit 1
+          fi
+          source="$(git rev-parse HEAD)"
+          for file in release/SHA256SUMS release/codegraph-linux-x64.tar.gz release/npm-tarballs/*.tgz; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" \
+              --source-digest "$source" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          done
+          ( cd release && sha256sum -c SHA256SUMS )
       - name: Publish the verified npm tarballs, platform first
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          npm publish "release/npm-tarballs/pennixrv-codegraph-linux-x64-$VERSION.tgz" --access public --provenance --tag latest
-          npm publish "release/npm-tarballs/pennixrv-codegraph-$VERSION.tgz" --access public --provenance --tag latest
-      - name: Read back the actual registry bytes
+        run: bash scripts/publish-npm.sh "$VERSION"
+      - name: Create GitHub Release after both npm packages verify
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          deadline=$(( $(date +%s) + 30 * 60 ))
-          for name in @pennixrv/codegraph-linux-x64 @pennixrv/codegraph; do
-            until npm view "$name@$VERSION" version --prefer-online >/dev/null; do
-              if [ "$(date +%s)" -ge "$deadline" ]; then
-                echo "::error::$name@$VERSION is not visible; retain this run's artifacts and recover the exact publication"
-                exit 1
-              fi
-              sleep 15
-            done
-          done
           node scripts/release-candidate.mjs published "$PWD" "$PWD/release"
+          gh release create "v$VERSION" release/codegraph-linux-x64.tar.gz release/SHA256SUMS release/npm-tarballs/*.tgz \
+            --target "$(git rev-parse HEAD)" --title "v$VERSION" --notes-file /tmp/codegraph-release-notes/codegraph-release-notes.md
       - name: Sync packages to npmmirror
         continue-on-error: true
         run: |
-          for dir in release/npm/codegraph-* release/npm/main; do
-            enc=$(node -p "encodeURIComponent(require('./$dir/package.json').name)")
-            curl -fsS -X PUT "https://registry.npmmirror.com/-/package/$enc/syncs" || true
+          for name in codegraph-linux-x64 codegraph; do
+            curl -fsS -X PUT "https://registry.npmmirror.com/-/package/@pennixrv%2F$name/syncs" || true
           done
