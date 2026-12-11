@@ -1226,11 +1226,12 @@ program
       const journalMode = cg.getJournalMode();
 
       const buildInfo = cg.getIndexBuildInfo();
-      const reindexRecommended = cg.isIndexStale();
+      const engineChanged = cg.isIndexStale();
       // Frameworks that came or went since the last full index (#2516), as a
       // sync recorded them or as detected now: files indexed before then were
       // read without the change.
       const frameworkChanges = cg.getFrameworkChangesSinceIndex();
+      const reindexRecommended = engineChanged || frameworkChanges !== null;
       const indexState = cg.getIndexState();
       // Zero on a healthy index; non-zero at rest means a resolution pass was
       // interrupted, so some files' call edges are missing (#1187).
@@ -1295,7 +1296,7 @@ program
             builtWithVersion: buildInfo.version,
             builtWithExtractionVersion: buildInfo.extractionVersion,
             currentExtractionVersion: EXTRACTION_VERSION,
-            reindexRecommended: reindexRecommended || frameworkChanges !== null,
+            reindexRecommended,
             // { added, removed } frameworks since the last full index, or null.
             frameworksChangedSinceIndex: frameworkChanges,
             // 'complete' | 'partial' (files dropped or incomplete parsing) | 'indexing'
@@ -1432,14 +1433,14 @@ program
       }
       const missingSymbols = describeFilesMissingSymbols(health);
       for (const line of missingSymbols) warn(line);
-      if (totalChanges === 0 && missingSymbols.length === 0) {
+      if (totalChanges === 0 && missingSymbols.length === 0 && !reindexRecommended) {
         success('Index is up to date');
       }
       console.log();
 
       // Re-index hint: the index was built by an older engine than the one now
       // running, so a rebuild would add data a migration can't backfill.
-      if (reindexRecommended) {
+      if (engineChanged) {
         const builtWith = buildInfo.version ? `v${buildInfo.version.replace(/^v/, '')}` : 'an earlier version';
         warn(`Index was built by ${builtWith}; re-index to pick up this engine's improvements.`);
         info('Run "codegraph index" for a full rebuild');

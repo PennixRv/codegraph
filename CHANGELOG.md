@@ -12,6 +12,7 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+- 框架依赖变化需要全量重建时，`status --strict` 返回非零；普通同步不会清除这一状态。
 
 ## [1.6.3-pennix.5] - 2026-12-06
 

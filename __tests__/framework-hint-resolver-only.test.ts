@@ -11,6 +11,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { spawnSync } from 'node:child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -30,6 +31,9 @@ describe('framework changes since the last full index, from package.json alone',
     const nodes = cg!.getNodesInFile('src/routes/+layout.svelte');
     return cg!.getOutgoingEdgesFrom(nodes.map((n) => n.id)).filter((e) => e.kind === 'navigates').length;
   };
+  const status = (...args: string[]) => spawnSync(process.execPath, [
+    path.resolve(__dirname, '../dist/bin/codegraph.js'), 'status', root, ...args,
+  ], { encoding: 'utf8', env: { ...process.env, CODEGRAPH_NO_DAEMON: '1', NO_COLOR: '1' } });
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-fw-hint-'));
@@ -50,6 +54,13 @@ describe('framework changes since the last full index, from package.json alone',
     expect(cg.getFrameworkChangesSinceIndex()).toBeNull();
 
     write('package.json', KIT);
+    const stale = status('--json', '--strict');
+    expect(JSON.parse(stale.stdout).index.reindexRecommended).toBe(true);
+    expect(stale.status).toBe(1);
+    const staleText = status('--strict');
+    expect(staleText.status).toBe(1);
+    expect(staleText.stdout).toContain('Frameworks changed since the last full index');
+    expect(staleText.stdout).not.toContain('Index is up to date');
     cg.close();
     cg = CodeGraph.openSync(root);
     await cg.sync();
@@ -57,12 +68,16 @@ describe('framework changes since the last full index, from package.json alone',
     expect(navigates()).toBe(0);
     // ...which is what status must now say.
     expect(cg.getFrameworkChangesSinceIndex()?.added).toContain('sveltekit-router');
+    expect(status('--strict').status).toBe(1);
 
     cg.close();
     cg = await CodeGraph.recreate(root);
     await cg.indexAll();
     expect(navigates()).toBe(1);
     expect(cg.getFrameworkChangesSinceIndex()).toBeNull();
+    const rebuilt = status('--json', '--strict');
+    expect(rebuilt.status).toBe(0);
+    expect(JSON.parse(rebuilt.stdout).index.reindexRecommended).toBe(false);
   });
 
   it('names it as removed when the dependency goes', async () => {
