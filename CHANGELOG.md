@@ -12,6 +12,9 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+
+## [1.6.3-pennix.7] - 2026-12-11
+
 - 重新发行 `1.6.3-pennix.6` 的严格状态修复。上一版本已生成 GitHub 制品，npm 来源证明写入透明日志失败，两个 npm 包均未发布；修复代码不变。
 
 ## [1.6.3-pennix.6] - 2026-12-11
@@ -2124,3 +2127,4 @@ Thanks @andreinknv for the substantive draft this release was based on.
 [1.6.3-pennix.4]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.4
 [1.6.3-pennix.5]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.5
 [1.6.3-pennix.6]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.6
+[1.6.3-pennix.7]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.7
