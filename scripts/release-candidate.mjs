@@ -208,9 +208,10 @@ export async function npmPublication(root, release, name, fetcher = fetch) {
   requireValue(metadata.name === `@pennixrv/${name}` && metadata.version === version, 'Wrong registry candidate');
   requireValue(metadata.dist?.attestations?.provenance?.predicateType === 'https://slsa.dev/provenance/v1',
     `Missing npm provenance for ${name}@${version}`);
-  const url = new URL(metadata.dist.tarball);
+  const url = new URL(metadata.dist?.tarball);
   requireValue(url.protocol === 'https:' && url.hostname === 'registry.npmjs.org', 'Unexpected registry tarball origin');
   const tarball = await fetcher(url, { signal: AbortSignal.timeout(60_000) });
+  if (tarball.status === 404) return 'pending';
   requireValue(tarball.ok, `Cannot read published tarball ${name}: HTTP ${tarball.status}`);
   const actual = createHash('sha512').update(Buffer.from(await tarball.arrayBuffer())).digest('base64');
   const expected = createHash('sha512').update(fs.readFileSync(
@@ -224,7 +225,7 @@ export async function verifyPublished(root, release, fetcher = fetch) {
   const version = readJson(path.join(root, 'package.json')).version;
   for (const name of npmPackages) {
     requireValue(await npmPublication(root, release, name, fetcher) === 'published',
-      `Cannot read published ${name}@${version}: HTTP 404`);
+      `Published ${name}@${version} metadata or tarball is not yet available (HTTP 404)`);
   }
   return { version, published_bytes_match: true };
 }

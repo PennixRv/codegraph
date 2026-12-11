@@ -180,9 +180,9 @@ describe('frozen release candidate', () => {
     fs.mkdirSync(tarballs);
     for (const name of ['codegraph', 'codegraph-linux-x64']) write(tarballs, `pennixrv-${name}-${c.version}.tgz`, 'verified tarball');
     const integrity = 'sha512-' + createHash('sha512').update('verified tarball').digest('base64');
-    const fetcher = (bytes: string, provenance = true) => async url => {
+    const fetcher = (bytes: string, provenance = true, tarballStatus = 200) => async url => {
       const value = String(url);
-      if (value.endsWith('.tgz')) return new Response(bytes);
+      if (value.endsWith('.tgz')) return new Response(bytes, { status: tarballStatus });
       const name = decodeURIComponent(value.split('/')[3]).replace('@pennixrv/', '');
       return Response.json({ name: `@pennixrv/${name}`, version: c.version,
         dist: { integrity, tarball: `https://registry.npmjs.org/${name}.tgz`,
@@ -193,6 +193,7 @@ describe('frozen release candidate', () => {
     const platform = 'codegraph-linux-x64';
     await expect(npmPublication(c.source, c.root, platform, fetcher('verified tarball'))).resolves.toBe('published');
     await expect(npmPublication(c.source, c.root, platform, fetcher('verified tarball', false))).rejects.toThrow(/Missing npm provenance/);
+    await expect(npmPublication(c.source, c.root, platform, fetcher('', true, 404))).resolves.toBe('pending');
     await expect(npmPublication(c.source, c.root, platform, async () => new Response(null, {status: 404}))).resolves.toBe('missing');
     await expect(npmPublication(c.source, c.root, platform, async () => new Response(null, {status: 500}))).rejects.toThrow(/HTTP 500/);
   });
