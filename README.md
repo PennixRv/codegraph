@@ -4,7 +4,9 @@
 
 全局 Codex/OpenCode install、refresh、upgrade 和 uninstall 不读写用户级 `AGENTS.md`。显式 `codegraph install --target codex --location local --yes` 在当前已批准项目根目录配置 MCP 并维护项目短块；异常标记、符号链接和用户配置目录会阻止写入。Codex 与 OpenCode 共用短块时仅最后消费者卸载可移除；未知消费者保留。用户导航、系统安装和项目治理分别由 Pennix Skills 与 lifecycle 负责，原生 MCP instructions 和 CLI help 保持协议权威。其他宿主仅保留上游兼容行为，未获得本 fork 的功能验收保障。
 
-发布通过本仓库 Release workflow：内核与应用冻结到同一源码提交，核验 archive 与两个实际 npm tarball 的载荷、类型声明和许可通知，再使用 NPM_TOKEN Secret 与 provenance 发布；先平台包后主 shim，并回读 registry 成品字节。已有 tag／版本拒绝覆盖。构建与恢复步骤见 [BUNDLING.md](BUNDLING.md)。受管安装缺少平台包时，CLI 与 SDK 均要求 Lifecycle repair，不接管未知缓存；不会自动初始化项目或重建索引。
+发布从 `PennixRv/codegraph` 的 `main` 手动触发，内核与应用使用触发时的同一提交。工作流核验独立归档与两个 npm tarball 的载荷、类型声明和许可通知，先发布平台包，再发布主包；从 npm registry 回读两包字节后才创建对应的 GitHub Release。构建、发布恢复和版本回退的验收条件见 [BUNDLING.md](BUNDLING.md)。受管安装缺少平台包时，CLI 与 SDK 均要求 Pennix Lifecycle repair，不接管未知缓存；不会自动初始化项目或重建索引。
+
+受管入口使用 `--project-only` 指定精确项目根，或以 `serve --mcp --bound-worktree <path>` 绑定 Git 工作树；没有本地索引时不借用祖先索引。普通 CLI 未指定精确范围时保留查找祖先索引的行为。
 
 Linux Codex 的原生 `prompt-hook --agent codex` 在已受宿主信任、当前 Git 根具有独立可用索引时辅助路由：高置信结构问题匹配唯一锚点后预取紧凑一跳调用关系，中置信或会话恢复仅提示，其余静默。工作预算 1250 ms，上下文最多 2048 UTF-8 字节；失败不阻断用户输入，不创建索引、启动 daemon 或改变项目信任。原生 global install --yes 只生成两个 Hook 定义，确切 handler 的原生信任由 Lifecycle 审核管理；默认 Claude prompt-hook 不变。`CODEGRAPH_NO_PROMPT_HOOK=1` 或 `CODEGRAPH_PROMPT_HOOK=0` 可关闭辅助。预取是部分线索，完整影响范围仍需原生查询和必要源码核验；纯文本工具不受限制。
 

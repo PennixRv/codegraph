@@ -957,7 +957,7 @@ program
 
       if (!isInitialized(projectPath)) {
         error(`CodeGraph not initialized in ${projectPath}`);
-        const ancestor = pathArg ? resolveProjectPath(pathArg) : projectPath;
+        const ancestor = pathArg && !options.projectOnly ? resolveProjectPath(pathArg) : projectPath;
         if (ancestor !== projectPath) {
           info(`The nearest initialized project is ${ancestor} — pass that path to rebuild it, or run "codegraph init" in ${projectPath} to index it on its own.`);
         } else {
@@ -2416,8 +2416,6 @@ program
   .option('--no-watch', 'Disable the file watcher (no auto-sync; useful on slow filesystems like WSL2 /mnt drives)')
   .option('--no-telemetry', 'Send no usage telemetry from this server (same as CODEGRAPH_TELEMETRY=0)')
   .action(async (options: { path?: string; mcp?: boolean; watch?: boolean; telemetry?: boolean; boundWorktree?: string; projectOnly?: boolean }) => {
-    const projectPath = options.projectOnly ? resolveProjectPath(options.path, true) : options.path ? resolveProjectPath(options.path) : undefined;
-
     // Commander sets watch=false when --no-watch is passed. Route it through
     // the same env-var chokepoint the watcher and MCP server already honor.
     if (options.watch === false) {
@@ -2450,6 +2448,10 @@ program
         // Start MCP server - it handles initialization lazily based on rootUri from client
         const { MCPServer } = await import('../mcp/index');
         const { BoundWorktree } = await import('../sync/worktree');
+        // A bound server must validate the requested path before any index lookup.
+        const projectPath = options.projectOnly
+          ? resolveProjectPath(options.path, true)
+          : options.path && (options.boundWorktree ? path.resolve(options.path) : resolveProjectPath(options.path));
         const binding = options.boundWorktree ? new BoundWorktree(options.boundWorktree) : options.projectOnly ? new BoundWorktree(projectPath!, true) : undefined;
         if (options.projectOnly && binding?.root !== projectPath) throw new Error('--project-only and --bound-worktree must identify the same project root.');
         const server = new MCPServer(projectPath, binding);

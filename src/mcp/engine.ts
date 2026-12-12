@@ -405,7 +405,8 @@ export class MCPEngine {
     // several candidates → no default project, but SAY so (#1607): the silent
     // variant of this state read as "CodeGraph is broken" and was diagnosable
     // only by knowing to look for a missing ~/.codegraph/daemons/ entry.
-    const res = this.opts.boundWorktree ? { root: this.opts.boundWorktree.resolve(), candidates: [], viaSubScan: false, refusal: null } : resolveServerRoot(searchFrom);
+    const bound = this.opts.boundWorktree;
+    const res = bound ? { root: bound.resolve(), candidates: [], viaSubScan: false, refusal: null } : resolveServerRoot(searchFrom);
     const resolvedRoot = res.root;
     this.noteRootRefusal(res.refusal);
     if (!resolvedRoot) {
@@ -416,7 +417,9 @@ export class MCPEngine {
       this.toolHandler.setKnownSubprojects(res.candidates, searchFrom);
       if (!res.refusal) {
         process.stderr.write(
-          `[CodeGraph MCP] No .codegraph/ at or above ${searchFrom}: no default project, live sync disabled until an indexed project is accessed via projectPath.\n`
+          bound
+            ? `[CodeGraph MCP] No local index in bound worktree ${bound.root}; ancestor indexes are unavailable.\n`
+            : `[CodeGraph MCP] No .codegraph/ at or above ${searchFrom}: no default project, live sync disabled until an indexed project is accessed via projectPath.\n`
         );
       }
       if (res.candidates.length > 0) {

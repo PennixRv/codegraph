@@ -85,23 +85,41 @@ a package's SPDX label alone is not a replacement for its license text.
 
 ## Publish without overwriting an existing release
 
-The manual Release workflow requires the version and lockfile to be committed
-together, freezes the dispatched commit, and checks it out for **both** kernel
-and application builds. Its native changelog promotion is a separate
+The registered maintenance branch is `main` in `PennixRv/codegraph`. Dispatch
+the Release workflow from that branch with the matching package version and
+lockfile committed. The workflow freezes the dispatched commit for **both**
+kernel and application builds. Its changelog promotion is a separate
 documentation commit on the maintenance branch; the promoted notes are passed
 as an artifact, not used to change the build source. The release tag and
 GitHub/npm provenance therefore describe the same dispatched source commit. It
 builds before the full test gate, requires the native kernel tests, verifies the
-actual distribution tarballs, and attests those exact files. Only then does it
-create a new GitHub Release and publish the already-verified npm tarballs,
-platform first. Registry readback compares the actual downloaded tarball bytes
-and integrity against the local packages, not only the version strings.
+actual distribution tarballs, and attests those exact files. It publishes the
+verified npm tarballs to the official npm registry, platform first, and creates
+the GitHub Release after both npm readbacks succeed. Registry readback compares
+the actual downloaded tarball bytes and integrity against the local packages,
+not only the version strings.
 
-The workflow refuses an existing tag or npm version and never uploads with
-`--clobber`. A partial or uncertain publication needs owner reconciliation of
-that exact run and its retained artifacts; blindly rerunning or assigning a new
-source to the same version is not recovery. Remote publication and Lifecycle
-installation remain separately authorized owner actions.
+A new dispatch refuses an existing tag or npm version and never overwrites
+assets. If attestation or publication fails, rerun the failed jobs in the same
+workflow run using its retained artifacts. An existing npm package can be
+reused only when its provenance is present and the registry serves the same
+verified bytes. Remote publication and Pennix Lifecycle installation remain
+separately authorized owner actions.
+
+## Verify a managed rollback
+
+Both exact-version npm packages must exist and be verifiable before a Pennix
+Lifecycle rollback. `1.6.3-pennix.6` has a GitHub Release but no npm pair;
+`1.6.3-pennix.7` reissued its strict-status fix. Running the `.6` standalone
+archive does not replace either npm package or prove a managed rollback.
+`1.6.3-pennix.5` is an earlier published npm pair, but reverting to it also
+removes the strict-status check for stale framework indexes.
+
+After the Pennix Lifecycle owner executes the exact-version change, verify that
+the installed main and platform packages, the Lifecycle lock, and the active
+CLI all report the intended version. Check the managed entry point and native
+integration from that installation; do not count a cached or standalone
+executable as the active package.
 
 A managed installation with a missing platform package refuses CLI **and SDK**
 execution and directs the owner to Pennix Lifecycle repair. It does not adopt a

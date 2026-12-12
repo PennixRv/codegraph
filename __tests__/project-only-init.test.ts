@@ -59,6 +59,13 @@ describe('project-only initialization', { timeout: 90_000 }, () => {
     expect(result.status).toBe(1);
     expect(JSON.parse(result.stdout).projectPath).toBe(child);
     expect(JSON.parse(result.stdout).initialized).toBe(false);
+    const plain = cli(child, 'status', '--json');
+    expect(plain.status, plain.stderr).toBe(0);
+    expect(JSON.parse(plain.stdout)).toMatchObject({ initialized: true, projectPath: parent });
+    const exactRebuild = cli(child, 'index', child, '--project-only');
+    expect(exactRebuild.status).toBe(1);
+    expect(exactRebuild.stderr).toContain(`CodeGraph not initialized in ${child}`);
+    expect(exactRebuild.stdout + exactRebuild.stderr).not.toContain('The nearest initialized project is');
     const empty = CodeGraph.initSync(child);
     empty.destroy();
     const init = cli(child, 'init', '--yes', '--project-only', '--no-git-hooks');

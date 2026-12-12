@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -89,6 +89,26 @@ describe('native bound worktree', { timeout: 60_000 }, () => {
     git(a, '-c', 'protocol.file.allow=always', 'submodule', 'add', sub, 'normal-submodule');
     expect(isWorktreeSource(a, 'normal-submodule/source.ts', true)).toBe(true);
     expect(scanDirectory(a)).toContain('normal-submodule/source.ts');
+  });
+
+  it('validates the original MCP --path before looking for an index', async () => {
+    const a = fixture();
+    await index(a, 'primaryOnly');
+    const b = path.join(a, 'without-index');
+    git(a, 'worktree', 'add', '--detach', b, 'HEAD');
+    const bin = path.resolve(__dirname, '../dist/bin/codegraph.js');
+    const serve = (bound: string) => spawnSync(process.execPath, [
+      bin, 'serve', '--mcp', '--no-watch', '--no-telemetry', '--bound-worktree', bound, '--path', b,
+    ], {
+      cwd: b, encoding: 'utf8', timeout: 30_000,
+      env: { ...process.env, CODEGRAPH_WASM_RELAUNCHED: '1' },
+    });
+    const local = serve(b);
+    expect(local.status, local.stderr).toBe(0);
+    expect(local.stderr).toContain(`No local index in bound worktree ${b}`);
+    const ancestor = serve(a);
+    expect(ancestor.status, ancestor.stderr).toBe(1);
+    expect(ancestor.stderr).toContain(`refusing projectPath ${b}`);
   });
 
   it('keeps bound sync, watcher and reopen on the local dirty tree after reset', async () => {
