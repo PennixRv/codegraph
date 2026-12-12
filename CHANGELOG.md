@@ -12,6 +12,9 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+
+## [1.6.3-pennix.8] - 2026-12-12
+
 - 精确工作树与项目模式保留本地索引边界；初始化或直连 MCP 不再因环境变量切换到其他项目。
 - npm 发布后核对主包和平台包是否都能下载；元数据已出现但工件尚不可用时，等待原工件，不重新打包或覆盖版本。
 
@@ -2130,3 +2133,4 @@ Thanks @andreinknv for the substantive draft this release was based on.
 [1.6.3-pennix.5]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.5
 [1.6.3-pennix.6]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.6
 [1.6.3-pennix.7]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.7
+[1.6.3-pennix.8]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.8
