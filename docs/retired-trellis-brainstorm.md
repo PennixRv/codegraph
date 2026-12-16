@@ -5,6 +5,8 @@ description: "Guides collaborative requirements discovery before implementation.
 
 # Trellis Brainstorm
 
+Historical copy. This Skill was retired from discovery; use the project's current `trellis-request-intake` and native phase route. Commands below describe the old workflow.
+
 ## Non-Negotiable Planning Contract
 
 A request to build, implement, fix, refactor, or "go ahead" is not approval to leave planning. Task-creation consent is also not implementation approval.
