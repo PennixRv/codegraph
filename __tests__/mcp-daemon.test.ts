@@ -498,6 +498,74 @@ describe('Shared MCP daemon (issue #411)', () => {
     expect(fs.existsSync(path.join(realRoot, '.codegraph', 'daemon.log'))).toBe(false);
   }, 20000);
 
+  it('bound clients share one writer and refuse stale reads after its exit', async () => {
+    const { execFileSync } = await import('node:child_process');
+    execFileSync('git', ['init', '-q'], { cwd: realRoot });
+    const file = path.join(realRoot, 'app.ts');
+    fs.writeFileSync(file, 'export function firstSymbol() { return 42; }\n');
+    const cg = await CodeGraph.open(realRoot);
+    try { await cg.indexAll(); } finally { cg.close(); }
+    const connect = async () => {
+      const server = spawnServer(realRoot, { CODEGRAPH_WATCH_DEBOUNCE_MS: '100' }, ['--bound-worktree', realRoot]);
+      servers.push(server);
+      sendInitialize(server.child, `file://${realRoot}`, 1);
+      await waitFor(() => findResponse(server.stdout, 1) ?? (server.child.exitCode !== null ? { error: server.stderr.join('\n') } : null), 10000);
+      expect(server.child.exitCode, server.stderr.join('\n')).toBeNull();
+      sendMessage(server.child, { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+      expect((await waitFor(() => findResponse(server.stdout, 2), 10000)).result.tools.length).toBeGreaterThan(0);
+      return server;
+    };
+    const query = async (server: SpawnedServer, id: number, query: string) => {
+      sendMessage(server.child, { jsonrpc: '2.0', id, method: 'tools/call', params: {
+        name: 'codegraph_search', arguments: { query },
+      } });
+      return (await waitFor(() => findResponse(server.stdout, id), 10000)).result;
+    };
+    const close = async (server: SpawnedServer) => {
+      const exited = once(server.child, 'exit');
+      server.child.stdin.end();
+      expect((await exited)[0]).toBe(0);
+    };
+    const peers = await Promise.all([connect(), connect(), connect()]);
+    const lock = path.join(realRoot, '.codegraph', 'writer.pid');
+    const holder = () => JSON.parse(fs.readFileSync(lock, 'utf8')).pid;
+    const writer = peers.find(p => p.child.pid === holder())!;
+    const readers = peers.filter(p => p !== writer);
+    expect(readers).toHaveLength(2);
+    for (const peer of peers) {
+      const result = await query(peer, 3, 'firstSymbol');
+      expect(result.isError).toBeFalsy();
+      expect(JSON.stringify(result)).toContain('firstSymbol');
+    }
+    await close(readers[0]);
+    expect(holder()).toBe(writer.child.pid);
+    const rebuild = path.join(realRoot, '.codegraph', 'rebuild.pid');
+    fs.writeFileSync(rebuild, JSON.stringify({ pid: process.pid, mode: 'rebuild' }));
+    const blocked = JSON.stringify(await query(readers[1], 7, 'firstSymbol'));
+    expect(blocked).toContain('rebuild is in progress');
+    expect(blocked).not.toContain('firstSymbol');
+    fs.unlinkSync(rebuild);
+    fs.writeFileSync(file, 'export function secondSymbol() { return 2; }\n');
+    await waitFor(() => writer.stderr.some(line => line.includes('Auto-synced')), 10000);
+    const updated = await query(readers[1], 4, 'secondSymbol');
+    expect(updated.isError).toBeFalsy();
+    expect(JSON.stringify(updated)).toContain('secondSymbol');
+    const exited = once(writer.child, 'exit');
+    writer.child.kill('SIGKILL');
+    await exited;
+    expect((await query(readers[1], 5, 'secondSymbol')).isError).toBe(true);
+    const replacements = await Promise.all([connect(), connect()]);
+    const successor = replacements.find(p => p.child.pid === holder())!;
+    expect(holder()).toBe(successor.child.pid);
+    expect((await query(readers[1], 6, 'secondSymbol')).isError).toBeFalsy();
+    const peer = replacements.find(p => p !== successor)!;
+    expect((await query(peer, 3, 'secondSymbol')).isError).toBeFalsy();
+    await close(peer);
+    await close(readers[1]);
+    expect(holder()).toBe(successor.child.pid);
+    await close(successor);
+  }, 60000);
+
   it.each(['2', '0'])('direct stdio honors query pool size=%s and exits after concurrent reads', async (size) => {
     fs.writeFileSync(path.join(tempDir, 'app.ts'), 'export function directSymbol() { return 42; }\n');
     const cg = await CodeGraph.open(tempDir);

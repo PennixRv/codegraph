@@ -17,7 +17,7 @@ import { resolveServerRoot } from '../directory';
 import { ToolHandler } from './tools';
 import { WslSharedIndexError } from '../db/wsl-shared-index';
 import { type DatabaseOpenFailure, isDatabaseOpenFailure } from '../db/open-error';
-import { assertNoRebuild, releaseWriterLock, tryAcquireWriterLock, writerLockHeldMessage } from './writer-lock';
+import { assertNoRebuild, markWriterReady, releaseWriterLock, tryAcquireWriterLock, writerLockHeldMessage } from './writer-lock';
 import { QueryPool, resolvePoolSize } from './query-pool';
 import { endFreshnessMeasurements } from './index-freshness';
 import { acquireProject, ProjectLease } from './project-lifecycle';
@@ -376,6 +376,7 @@ export class MCPEngine {
     return {
       debounceMs,
       onSyncComplete: (result) => {
+        if (this.opts.boundWorktree && this.cg && !this.cg.isWatcherDegraded()) markWriterReady(this.cg.getProjectRoot());
         if (result.filesChanged > 0) {
           process.stderr.write(
             `[CodeGraph MCP] Auto-synced ${result.filesChanged} file(s) in ${result.durationMs}ms\n`
@@ -383,9 +384,11 @@ export class MCPEngine {
         }
       },
       onSyncError: (err) => {
+        if (this.opts.boundWorktree && this.cg) markWriterReady(this.cg.getProjectRoot(), false);
         process.stderr.write(`[CodeGraph MCP] Auto-sync error: ${err.message}\n`);
       },
       onDegraded: (reason) => {
+        if (this.opts.boundWorktree && this.cg) markWriterReady(this.cg.getProjectRoot(), false);
         // Live watching gave up permanently (watch-resource exhaustion or a
         // write lock held past the retry budget). Say so loudly and ONCE — the
         // graph will no longer auto-update, so a long-running MCP session must
@@ -513,9 +516,11 @@ export class MCPEngine {
       this.toolHandler.setCatchUpGate(this.defaultLease.ready());
       return;
     }
+    if (this.opts.boundWorktree) markWriterReady(cg.getProjectRoot(), false);
     const p = cg
       .sync()
       .then((result) => {
+        if (this.opts.boundWorktree && !cg.isWatcherDegraded()) markWriterReady(cg.getProjectRoot());
         const changed = result.filesAdded + result.filesModified + result.filesRemoved;
         if (changed > 0) {
           process.stderr.write(`[CodeGraph MCP] Caught up ${changed} file(s) changed since last run\n`);

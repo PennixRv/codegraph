@@ -104,7 +104,7 @@ export class BoundWorktree {
       throw new PathRefusalError(`Bound CodeGraph checkout identity changed: ${this.root}. Restart with the intended worktree.`);
     }
     const index = getCodeGraphDir(this.root);
-    for (const target of [index, ...['codegraph.db', 'codegraph.db-wal', 'codegraph.db-shm', 'codegraph.lock', 'writer.pid'].map(f => path.join(index, f))]) {
+    for (const target of [index, ...['codegraph.db', 'codegraph.db-wal', 'codegraph.db-shm', 'codegraph.lock', 'writer.pid', 'rebuild.pid', 'writer.pid.break'].map(f => path.join(index, f))]) {
       if (realpath(target) !== target) throw new PathRefusalError(`Bound CodeGraph refuses redirected index path: ${target}`);
     }
   }

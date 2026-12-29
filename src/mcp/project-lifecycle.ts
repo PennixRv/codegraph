@@ -211,7 +211,7 @@ async function activate(root: string, project: Project): Promise<void> {
   }
   await project.cg.sync();
   project.caughtUp = true;
-  markWriterReady(root);
+  if (!project.cg.isWatcherDegraded?.()) markWriterReady(root);
 }
 
 /** A tool request passes through the daemon's own first-query catch-up gate. */

@@ -90,6 +90,13 @@ describe('writer lock (#1740)', () => {
     }
   });
 
+  it('does not steal an incomplete exclusive-create record', () => {
+    const root = makeProject();
+    fs.writeFileSync(getWriterPidPath(root), '');
+    expect(tryAcquireWriterLock(root, 'direct').kind).toBe('taken');
+    expect(fs.readFileSync(getWriterPidPath(root), 'utf8')).toBe('');
+  });
+
   it('clears a stale dead-pid lock and acquires', () => {
     const root = makeProject();
     // Pick a pid that is extremely unlikely to be alive.

@@ -2147,6 +2147,14 @@ export class ToolHandler {
 
   constructor(private cg: CodeGraph | null, private boundWorktree?: BoundWorktree) {}
 
+  private boundWriterCheck?: (beforeQuery: boolean) => Promise<string>;
+  private boundReader = false;
+
+  setBoundWriterCheck(check: (beforeQuery: boolean) => Promise<string>, readOnly: boolean): void {
+    this.boundWriterCheck = check;
+    this.boundReader = readOnly;
+  }
+
   /**
    * Engine-only: attach (or detach with null) the worker-thread query pool. The
    * engine sets this after resolving its default project; the workers each
@@ -2699,7 +2707,8 @@ export class ToolHandler {
         );
         this.onDatabaseReopened?.(cg);
       }
-    } catch {
+    } catch (err) {
+      if (this.boundWriterCheck) throw err;
       // Best-effort self-heal — a failed reopen must never break the tool call;
       // the (still stale) handle keeps serving and the next call retries.
     }
@@ -3081,6 +3090,7 @@ export class ToolHandler {
         const gate = this.catchUpGate;
         await this.awaitCatchUpGate(gate);
       }
+      const writer = await this.boundWriterCheck?.(true);
       // Honor the optional tool allowlist (CODEGRAPH_MCP_TOOLS): a trimmed
       // surface rejects ablated tools defensively even if a client cached them.
       if (!this.isToolAllowed(toolName)) {
@@ -3123,6 +3133,13 @@ export class ToolHandler {
 
       const project = await this.getCodeGraph(args.projectPath as string | undefined);
       await this.awaitIndexRecovery(project);
+      if (this.boundReader && (
+        project.getJournalMode() !== 'wal' || project.getIndexState() !== 'complete' ||
+        project.isIndexStale() || project.getFrameworkChangesSinceIndex() !== null ||
+        project.getPendingReferenceCount() > 0
+      )) {
+        return this.errorResult('Bound read-only index is not a complete current WAL snapshot. Check codegraph status --strict before retrying.');
+      }
       // Recover a watcher disabled by prolonged lock contention on the next call.
       // The stale banner remains until the watcher finishes its full scan;
       // frequent calls cannot bypass its cooldown (#1959).
@@ -3212,8 +3229,12 @@ export class ToolHandler {
         indexVersionWarnings,
       );
       if (this.boundWorktree) {
+        if (writer !== await this.boundWriterCheck?.(false)) return this.errorResult('The bound writer changed during this query. Retry.');
         this.boundWorktree.assertProject(args.projectPath as string | undefined);
         this.boundWorktree.assertSources(project.getFiles());
+        if (this.boundReader) {
+          answer.content.unshift({ type: 'text', text: 'Read-only WAL view. Pending edits may not yet be indexed; read the source for current contents.' });
+        }
         answer.content.unshift({ type: 'text', text: `CodeGraph bound checkout/index/source: ${this.boundWorktree.root}` });
       }
       return answer;

@@ -8,6 +8,8 @@
 
 受管入口使用 `--project-only` 指定精确项目根，或以 `serve --mcp --bound-worktree <path>` 绑定 Git 工作树；没有本地索引时不借用祖先索引。普通 CLI 未指定精确范围时保留查找祖先索引的行为。
 
+同一工作树的多个绑定服务共用一个同步写者。其他客户端只读已提交的索引，尚未同步的改动须直接查源文件。写者未完成同步、失效或换代时，查询会要求重试；写者已退出时，启动新的同树绑定服务取得写权。读者退出不影响原写者。
+
 Linux Codex 的原生 `prompt-hook --agent codex` 在已受宿主信任、当前 Git 根具有独立可用索引时辅助路由：高置信结构问题匹配唯一锚点后预取紧凑一跳调用关系，中置信或会话恢复仅提示，其余静默。工作预算 1250 ms，上下文最多 2048 UTF-8 字节；失败不阻断用户输入，不创建索引、启动 daemon 或改变项目信任。原生 global install --yes 只生成两个 Hook 定义，确切 handler 的原生信任由 Lifecycle 审核管理；默认 Claude prompt-hook 不变。`CODEGRAPH_NO_PROMPT_HOOK=1` 或 `CODEGRAPH_PROMPT_HOOK=0` 可关闭辅助。预取是部分线索，完整影响范围仍需原生查询和必要源码核验；纯文本工具不受限制。
 
 <div align="center">

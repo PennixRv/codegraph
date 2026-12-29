@@ -595,21 +595,25 @@ export class MCPServer {
       process.stderr.write(`[CodeGraph MCP] Direct mode: ${reason}.\n`);
     }
 
-    // #1740: refuse a second direct writer on an initialized project. Daemon
-    // mode multiplexes clients; direct mode is single-writer-per-project.
+    // #1740: only an explicitly bound peer may join a direct writer as a WAL reader.
     const writerRoot = this.boundWorktree ? this.boundWorktree.resolve() : resolveDaemonRoot(this.projectPath);
+    let readOnly = false;
     if (writerRoot) {
       assertNoRebuild(writerRoot);
       const writer = tryAcquireWriterLock(writerRoot, 'direct');
-      if (writer.kind === 'taken') {
+      if (writer.kind === 'acquired') {
+        this.writerLockRoot = writerRoot;
+      } else if (this.boundWorktree && writer.existing?.mode === 'direct' && writer.existing.pid > 0) {
+        readOnly = true;
+      } else {
         const msg = writerLockHeldMessage(writer.existing, writer.pidPath);
         process.stderr.write(`[CodeGraph MCP] ${msg}\n`);
         process.exit(1);
       }
-      this.writerLockRoot = writerRoot;
     }
 
     this.engine = new MCPEngine({
+      readOnly,
       queryPool: true,
       queryPoolDefaultMax: DIRECT_QUERY_POOL_MAX,
       boundWorktree: this.boundWorktree,
@@ -619,6 +623,23 @@ export class MCPServer {
       // folder with no index do, never needs one (#3250).
       onWorkBegins: () => this.armLivenessWatchdog(),
     });
+    if (this.boundWorktree && writerRoot) {
+      this.engine.getToolHandler().setBoundWriterCheck(async (beforeQuery) => {
+        const deadline = Date.now() + 3000;
+        for (;;) {
+          assertNoRebuild(writerRoot);
+          const writer = readWriterLock(writerRoot);
+          if (!writer || !Number.isSafeInteger(writer.pid) || writer.pid <= 0 || !isProcessAlive(writer.pid) ||
+              writer.mode !== 'direct' || (!readOnly && writer.pid !== process.pid)) {
+            throw new Error('No verified direct writer for this worktree. Start a new bound service before querying.');
+          }
+          if (writer.ready === true) return `${writer.pid}:${writer.startedAt}`;
+          if (!beforeQuery || !readOnly || Date.now() >= deadline)
+            throw new Error('Bound writer has not completed synchronization. Retry after catch-up.');
+          await sleep(25);
+        }
+      }, readOnly);
+    }
     const transport = new StdioTransport({ exitOnClose: false, onClose: () => { void this.stop(); } });
     this.session = new MCPSession(transport, this.engine, {
       explicitProjectPath: this.projectPath,

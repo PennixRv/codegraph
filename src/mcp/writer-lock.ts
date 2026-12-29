@@ -16,6 +16,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { getCodeGraphDir } from '../directory';
+import { FileLock } from '../utils';
 /** Signal-0 liveness (EPERM ⇒ alive). Local copy to avoid a daemon↔writer cycle. */
 function isProcessAlive(pid: number): boolean {
   try {
@@ -57,7 +58,7 @@ function encode(info: WriterLockInfo): string {
 export function decodeWriterLockInfo(raw: string): WriterLockInfo | null {
   try {
     const parsed = JSON.parse(raw.trim()) as Partial<WriterLockInfo>;
-    if (typeof parsed.pid !== 'number' || typeof parsed.mode !== 'string') return null;
+    if (typeof parsed.pid !== 'number' || !Number.isSafeInteger(parsed.pid) || parsed.pid <= 0 || typeof parsed.mode !== 'string') return null;
     return {
       pid: parsed.pid,
       mode: parsed.mode,
@@ -134,31 +135,34 @@ export function tryAcquireWriterLock(
   }
   if (result.kind === 'taken') {
     const existing = result.existing;
-    if (!existing || existing.pid <= 0 || !isProcessAlive(existing.pid)) {
-      // Stale — clear (pid-verified) and retry once.
+    if (existing && !isProcessAlive(existing.pid)) {
+      // A second contender must not unlink the first successor's live record.
+      const breaker = new FileLock(`${pidPath}.break`);
+      try { breaker.acquire(); } catch {
+        return { kind: 'taken', existing: readWriterLock(projectRoot, lockName), pidPath };
+      }
       try {
-        const raw = fs.readFileSync(pidPath, 'utf8');
-        const cur = decodeWriterLockInfo(raw);
-        if (!cur || cur.pid === existing?.pid) {
-          if (!cur || cur.pid <= 0 || !isProcessAlive(cur.pid)) {
-            fs.unlinkSync(pidPath);
-          }
+        const cur = readWriterLock(projectRoot, lockName);
+        if (cur?.pid === existing.pid && !isProcessAlive(cur.pid)) {
+          fs.unlinkSync(pidPath);
         }
-      } catch { /* ENOENT ok */ }
-      result = attempt();
+        result = attempt();
+      } finally {
+        breaker.release();
+      }
     }
   }
   return result;
 }
 
 /** Publish catch-up readiness without exposing a partially-written pidfile. */
-export function markWriterReady(projectRoot: string): void {
+export function markWriterReady(projectRoot: string, ready = true): void {
   const pidPath = getWriterPidPath(projectRoot);
   const info = readWriterLock(projectRoot);
   if (!info || info.pid !== process.pid) return;
   const tmp = `${pidPath}.${process.pid}.ready.tmp`;
   try {
-    fs.writeFileSync(tmp, encode({ ...info, ready: true }), { mode: 0o600 });
+    fs.writeFileSync(tmp, encode({ ...info, ready }), { mode: 0o600 });
     fs.renameSync(tmp, pidPath);
   } finally {
     try { fs.unlinkSync(tmp); } catch { /* best-effort */ }
