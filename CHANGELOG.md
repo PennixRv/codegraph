@@ -12,6 +12,9 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+
+## [1.6.3-pennix.9] - 2026-12-29
+
 - 同一工作树允许多个绑定 MCP 客户端并发查询。原服务继续同步，其他客户端只读已提交的 WAL；写者失效、索引不完整或重建时拒绝返回旧结果。多个继任者同时启动时只允许一个接管写锁。
 
 ## [1.6.3-pennix.8] - 2026-12-12
@@ -2135,3 +2138,4 @@ Thanks @andreinknv for the substantive draft this release was based on.
 [1.6.3-pennix.6]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.6
 [1.6.3-pennix.7]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.7
 [1.6.3-pennix.8]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.8
+[1.6.3-pennix.9]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.9
