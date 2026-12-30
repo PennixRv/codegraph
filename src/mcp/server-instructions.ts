@@ -18,8 +18,8 @@
  */
 export const SERVER_INSTRUCTIONS = `# Codegraph — code intelligence over an indexed knowledge graph
 
-Codegraph is a SQLite knowledge graph of every symbol, edge, and file in
-the workspace — pre-computed structure you would otherwise re-derive by
+Codegraph is a SQLite knowledge graph of indexed symbols, edges, and files in
+the workspace — pre-computed static structure you would otherwise re-derive by
 reading files (cached intelligence: thousands of parse/trace decisions you
 don't pay to re-reason each run). It indexes 30+ languages
 (TypeScript/JavaScript, Python, Go, Rust, Java, C#, C/C++, PHP, Ruby, Swift,
@@ -37,7 +37,8 @@ returns the **verbatim, line-numbered source** of the relevant symbols
 grouped by file — the same \`<n>\\t<line>\` shape \`Read\` gives you, safe to
 \`Edit\` from — PLUS the call path among them (including dynamic-dispatch hops
 like callbacks, React re-render, and JSX children that grep can't follow) and
-a blast-radius summary of what depends on them.
+a capped blast-radius summary of indexed dependents. It does not enumerate every
+possible runtime relationship or prove complete file coverage.
 
 For architecture, callers, impact or a flow, \`codegraph_explore\` can return
 relevant source and relationships together. Exact text, configuration, ordinary
@@ -61,15 +62,18 @@ not prove whole-file reading; required full-file reads must obtain all text.
 - **Treat graph relationships as evidence with stated limits.** Resolution can be heuristic or ambiguous; verify material conclusions against current source and tests where needed.
 - **Use structural queries for structural questions.** Use the host's local file tools for exact text, configs, docs, unsupported or stale source, and required verification.
 - **Don't reconstruct a flow by hand** — name the endpoints in one \`codegraph_explore\` and it surfaces the path between them, dynamic-dispatch hops included.
-- **After editing, check the staleness banner.** When a tool response starts with "⚠️ Some files referenced below were edited since the last index sync…", the listed files are pending re-index — Read those specific files for accurate content. Every file NOT in that banner is fresh, so still trust codegraph. A different, rarer banner — "⚠️ CodeGraph auto-sync is DISABLED…" or "⚠️ CodeGraph auto-sync is RECOVERING…" — means the whole index may be stale; until the full catch-up completes, Read files directly to confirm anything that may have changed. If a response refuses to answer from changed files or says freshness could not be verified within its budget, retry after sync or narrow the query; that refusal is not an error in the tool.
-- **A file flagged "⚠ changed on disk after the last index sync" drifted from its index** (most common on projects queried via \`projectPath\`, which have no live watcher). Codegraph never serves a possibly-mis-sliced body from such a file — it either shows the file's full CURRENT source (trust it as a Read) or omits the source with this flag. When the source was omitted, Read that specific file; line numbers referencing it elsewhere in the response may be shifted until that project's next sync. All unflagged files remain trustworthy.
+- **After editing, check freshness and the affected source.** A "⚠️ Some files referenced below were edited since the last index sync…" banner names pending files; read those files for current content. A missing banner is not proof that synthesized callback/event edges are current: their rebuild can be deferred separately. "⚠️ CodeGraph auto-sync is DISABLED…" or "⚠️ CodeGraph auto-sync is RECOVERING…" may affect the whole index. If freshness cannot be verified within its budget, retain that limitation and use bounded current-source evidence; do not treat a refusal as permission to reindex.
+- **A file flagged "⚠ changed on disk after the last index sync" drifted from its index.** Returned current-source text and indexed relationships have different freshness limits. Read omitted source and verify material paths against the actual checkout; other referenced line numbers may have shifted. Unflagged files are not a blanket guarantee of current or complete relationships.
 
 - **Source is re-served on every call by default**, including for fresh subagents and after context compaction. Cross-call dedup requires \`CODEGRAPH_EXPLORE_DEDUP=1\` and is only suitable for hosts that guarantee one durable context per connection. With that opt-in, **"Already sent earlier in this conversation"** points to exact, unchanged source returned by an earlier \`codegraph_explore\` in that context. Use that copy; don't re-fetch it and don't Read the file. The bytes it freed went into source you have not seen yet, elsewhere in the same response.
 
 ## Limitations
 
+- \`projectPath\` is not an authorization override: an unbound server resolves the nearest index;
+  a bound-worktree server permits only its exact checkout and local index. Do not use CLI or another
+  transport to bypass a binding refusal.
 - If a project has no usable \`.codegraph/\` index, use local source tools. Project initialization or reindexing requires explicit authorization and an exact project path.
-- Index lags file writes by ~1 second.
+- Index lag depends on watcher state, debounce, deferred synthesis and query checks; no fixed delay guarantees freshness.
 - Cross-file resolution is best-effort name matching; ambiguous calls may return multiple candidates.
 - No live correctness validation — that's still the TypeScript compiler / test suite / linter's job. Codegraph supplements those with structural context they don't have.
 `;
@@ -94,13 +98,16 @@ of the relevant symbols PLUS the call paths between them and a blast-radius
 summary. Follow the host's tool routing and verify material conclusions where needed.
 
 This server started somewhere with no \`.codegraph/\` of its own, so there is no
-default project — but the tools are available and work **per project**:
+default project — but an unbound server can work **per project**. A server started
+with an explicit bound-worktree contract remains restricted to that checkout:
 
 - To query an explicitly approved project that HAS a usable \`.codegraph/\` index (e.g. a service inside a
   monorepo, or a second repo), pass its path as \`projectPath\` to
   \`codegraph_explore\` (and any other codegraph tool). Codegraph resolves the
   nearest \`.codegraph/\` at or above that path and answers from it — for as many
-  projects as you like in one session.
+  approved projects as the unbound server permits. A bound server rejects a foreign
+  \`projectPath\` and does not borrow an ancestor index. Do not switch to CLI or
+  another transport to bypass that refusal.
 - For a project with no usable \`.codegraph/\`, use local source tools.
   Initialization or reindexing requires explicit authorization and an exact
   project path; when approved, run \`codegraph init\` in that project. A newly

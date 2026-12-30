@@ -5,8 +5,16 @@ import * as path from 'path';
 import { getTarget } from '../src/installer/targets/registry';
 import { refreshTargets } from '../src/installer';
 import { CODEGRAPH_SECTION_START as start, CODEGRAPH_SECTION_END as end } from '../src/installer/instructions-template';
+import { SERVER_INSTRUCTIONS, SERVER_INSTRUCTIONS_NO_ROOT_INDEX } from '../src/mcp/server-instructions';
 
 describe('Pennix project instructions safety', () => {
+  it('states freshness completeness and bound-project limits without blanket guarantees', () => {
+    expect(SERVER_INSTRUCTIONS).toContain('their rebuild can be deferred separately');
+    expect(SERVER_INSTRUCTIONS).toContain('does not enumerate every');
+    expect(SERVER_INSTRUCTIONS).not.toContain('All unflagged files remain trustworthy');
+    expect(SERVER_INSTRUCTIONS_NO_ROOT_INDEX).toContain('A bound server rejects a foreign');
+    expect(SERVER_INSTRUCTIONS_NO_ROOT_INDEX).toContain('Do not switch to CLI');
+  });
   let cwd: string;
   let project: string;
   const codex = getTarget('codex')!;
