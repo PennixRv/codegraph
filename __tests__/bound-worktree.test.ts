@@ -36,6 +36,33 @@ afterEach(() => {
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 describe('native bound worktree', { timeout: 60_000 }, () => {
+  it('reuses the resolved project for notices while preserving read and exit provenance checks', async () => {
+    const root = fixture();
+    const cg = await index(root, 'currentSource');
+    const bound = new BoundWorktree(root);
+    const checked = vi.spyOn(bound, 'assertSources');
+    const handler = new ToolHandler(cg, bound);
+    try {
+      const result = await handler.execute('codegraph_explore', { query: 'currentSource' });
+      expect(result.isError).not.toBe(true);
+      expect(checked).toHaveBeenCalledTimes(3);
+      const outside = fixture();
+      handler.setBoundWriterCheck(async before => {
+        if (!before) {
+          fs.unlinkSync(path.join(root, 'source.ts'));
+          fs.symlinkSync(path.join(outside, 'source.ts'), path.join(root, 'source.ts'));
+        }
+        return 'same-writer';
+      }, false);
+      const changed = await handler.execute('codegraph_explore', { query: 'currentSource' });
+      expect(changed.isError).toBe(true);
+      expect(changed.content[0]!.text).toMatch(/source outside this checkout/);
+    } finally {
+      checked.mockRestore();
+      await handler.closeAll();
+    }
+  });
+
   it('retains the upstream sensitive-folder refusal for an explicitly bound Git checkout', () => {
     const home = fixture();
     const secret = path.join(home, '.ssh');

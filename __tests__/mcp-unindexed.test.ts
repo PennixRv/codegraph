@@ -20,7 +20,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import { CodeGraph } from '../src';
-import { ToolHandler } from '../src/mcp/tools';
+import { ToolHandler, __setLoadCodeGraphForTests } from '../src/mcp/tools';
 
 const BIN = path.resolve(__dirname, '../dist/bin/codegraph.js');
 
@@ -209,6 +209,27 @@ describe('No-error policy on expected conditions', () => {
     expect(res.content[0]!.text).toMatch(/isn't indexed/);
     expect(res.content[0]!.text).toMatch(/codegraph init/);
     expect(res.content[0]!.text).toMatch(/built-in tools/);
+    expect(res.content[0]!.text).not.toMatch(/again this session/);
+    expect(res.content[0]!.text).toMatch(/authorized owner/);
+  });
+
+  it('the same handler can query after the exact project gains an approved index', async () => {
+    const handler = new ToolHandler(null);
+    __setLoadCodeGraphForTests(CodeGraph);
+    try {
+      const before = await handler.execute('codegraph_search', { query: 'readyAfterPreparation', projectPath: tempDir });
+      expect(before.content[0]!.text).toMatch(/isn't indexed/);
+      fs.writeFileSync(path.join(tempDir, 'ready.ts'), 'export function readyAfterPreparation() { return 1; }\n');
+      const cg = await CodeGraph.init(tempDir, { index: true });
+      cg.close();
+      const after = await handler.execute('codegraph_search', { query: 'readyAfterPreparation', projectPath: tempDir });
+      expect(after.isError, after.content[0]!.text).toBeUndefined();
+      expect(after.content[0]!.text).toMatch(/readyAfterPreparation/);
+      expect(after.content[0]!.text).not.toMatch(/isn't indexed/);
+    } finally {
+      await handler.closeAll();
+      __setLoadCodeGraphForTests(null);
+    }
   });
 
   it('no-default-project (working-directory detection miss) is SUCCESS-shaped guidance', async () => {

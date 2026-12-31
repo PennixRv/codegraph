@@ -334,7 +334,7 @@ describe('MCP staleness banner — matching whole paths (#1968)', () => {
     // index and watcher pending set, without mocking the database.
     const result = (handler as any).withStalenessNotice({
       content: [{ type: 'text', text: reference }],
-    });
+    }, cg);
     expect(result.content[0].text.startsWith('⚠️')).toBe(true);
     expect(result.content[0].text).not.toContain('elsewhere in this project');
   });

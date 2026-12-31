@@ -2492,8 +2492,8 @@ export class ToolHandler {
       throw new NotIndexedError(
         `The project at ${projectPath} isn't indexed with codegraph (no .codegraph/ directory found ` +
         'walking up from it), so codegraph cannot query it. Use your built-in tools (Read/Grep/Glob) ' +
-        "for that codebase instead, and don't call codegraph for it again this session. " +
-        "Indexing is the user's decision — they can run 'codegraph init' in that project to enable it."
+        "for that codebase for now. Recheck after the authorized owner prepares an index " +
+        "for this exact project with 'codegraph init'; do not initialize or reindex automatically."
       );
     }
 
@@ -2516,9 +2516,8 @@ export class ToolHandler {
         `The project at ${projectPath} isn't indexed with codegraph: it is its own git repository ` +
         `(${nested.root}), and the nearest index, at ${canonicalRoot}, holds none of its files ` +
         '(that repository is excluded from it, e.g. by a .gitignore), so codegraph cannot query it. ' +
-        "Use your built-in tools (Read/Grep/Glob) for that codebase instead, and don't call codegraph " +
-        "for it again this session. Indexing is the user's decision — they can run 'codegraph init' " +
-        `in ${nested.root} to enable it.`
+        "Use your built-in tools (Read/Grep/Glob) for that codebase for now. Recheck after the authorized " +
+        `owner prepares an index in ${nested.root} with 'codegraph init'; do not initialize or reindex automatically.`
       );
     }
     return cg;
@@ -2795,30 +2794,18 @@ export class ToolHandler {
    * The "effective project" is what the request targets: an explicit
    * `projectPath` arg, else the directory the server resolved its default
    * project from (`defaultProjectHint`), else cwd. Memoized per start path —
-   * see `worktreeMismatchCache`. Best-effort: if the project can't be resolved
-   * (e.g. nothing initialized yet), it reports "no mismatch" so a tool is never
-   * broken by this check.
+   * see `worktreeMismatchCache`. The caller supplies its already resolved root.
    */
-  private worktreeMismatchFor(projectPath?: string): WorktreeIndexMismatch | null {
+  private worktreeMismatchFor(projectPath: string | undefined, indexRoot: string): WorktreeIndexMismatch | null {
     const startPath = projectPath ?? this.defaultProjectHint ?? process.cwd();
 
     // The verdict depends on BOTH the start path AND the index root it resolves
-    // to, so the cache must be keyed on the pair. Resolve the index root first
-    // (cheap — getCodeGraph re-walks to the nearest .codegraph/, no git), then
-    // key on `(startPath, indexRoot)`. The moment that root changes — most
+    // to, so key on `(startPath, indexRoot)`. The moment that root changes — most
     // importantly when a git worktree gains its own index and the walk-up stops
     // there instead of at the parent checkout — the key changes and the verdict
     // is recomputed, instead of serving the stale "borrowed the parent's index"
     // warning for the server's whole lifetime. Keying on startPath alone pinned
     // that first verdict until restart (#926).
-    let indexRoot: string;
-    try {
-      indexRoot = this.getCodeGraph(projectPath).getProjectRoot();
-    } catch {
-      // No resolvable project (or any other resolution error) → nothing to warn.
-      return null;
-    }
-
     const cacheKey = `${startPath}\u0000${indexRoot}`;
     const cached = this.worktreeMismatchCache.get(cacheKey);
     if (cached !== undefined) return cached;
@@ -2836,9 +2823,9 @@ export class ToolHandler {
    * is no mismatch. `codegraph_status` is excluded — it embeds its own verbose
    * warning — so it stays out of this path.
    */
-  private withWorktreeNotice(result: ToolResult, projectPath?: string): ToolResult {
+  private withWorktreeNotice(result: ToolResult, projectPath: string | undefined, cg: CodeGraph): ToolResult {
     if (result.isError) return result;
-    const mismatch = this.worktreeMismatchFor(projectPath);
+    const mismatch = this.worktreeMismatchFor(projectPath, cg.getProjectRoot());
     if (!mismatch) return result;
 
     const notice = worktreeMismatchNotice(mismatch);
@@ -2933,15 +2920,8 @@ export class ToolHandler {
     return result;
   }
 
-  private withStalenessNotice(result: ToolResult, projectPath?: string): ToolResult {
+  private withStalenessNotice(result: ToolResult, cg: CodeGraph): ToolResult {
     if (result.isError) return result;
-
-    let cg: CodeGraph;
-    try {
-      cg = this.getCodeGraph(projectPath);
-    } catch {
-      return result; // no default project — leave as is
-    }
 
     // A cross-project `projectPath` call's cached CodeGraph only has a watcher
     // when the engine owns its lifecycle (#1835) — the CLI's handler has none.
@@ -3033,17 +3013,15 @@ export class ToolHandler {
    */
   private withIndexVersionNotice(
     result: ToolResult,
-    projectPath: string | undefined,
+    cg: CodeGraph,
     state: IndexVersionWarningState | undefined,
   ): ToolResult {
     if (!state || result.isError) return result;
     const [first, ...rest] = result.content;
     if (!first || first.type !== 'text') return result;
 
-    let cg: CodeGraph;
     let root: string;
     try {
-      cg = this.getCodeGraph(projectPath);
       if (!cg.isIndexStale()) return result;
       root = cg.getProjectRoot();
     } catch {
@@ -3156,7 +3134,7 @@ export class ToolHandler {
         const result = await this.handleStatus(args);
         return this.withIndexVersionNotice(
           result,
-          args.projectPath as string | undefined,
+          project,
           indexVersionWarnings,
         );
       }
@@ -3218,14 +3196,14 @@ export class ToolHandler {
       // internal bookkeeping and must never reach the client, whether or not a
       // caller passed session state.
       const result = this.takeExploreEmission(raw, sessionState);
-      const withWorktree = this.withWorktreeNotice(result, args.projectPath as string | undefined);
+      const withWorktree = this.withWorktreeNotice(result, args.projectPath as string | undefined, project);
       const withStaleness = this.withStalenessNotice(
         withWorktree,
-        args.projectPath as string | undefined,
+        project,
       );
       const answer = this.withIndexVersionNotice(
         withStaleness,
-        args.projectPath as string | undefined,
+        project,
         indexVersionWarnings,
       );
       if (this.boundWorktree) {
@@ -8620,7 +8598,7 @@ export class ToolHandler {
     // one-liner via withWorktreeNotice. Both share the cached detection, and
     // both are worded for the agent: the user can index the worktree, the
     // agent doesn't.
-    const mismatch = this.worktreeMismatchFor(args.projectPath as string | undefined);
+    const mismatch = this.worktreeMismatchFor(args.projectPath as string | undefined, cg.getProjectRoot());
 
     const lines: string[] = [
       '**CodeGraph Status**',
