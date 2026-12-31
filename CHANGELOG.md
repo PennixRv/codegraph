@@ -12,6 +12,9 @@ and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+
+## [1.6.3-pennix.11] - 2026-12-31
+
 - 结构查询只解析一次当前提示来源，避免重复遍历同一工作树；保留实际读取和返回前的来源核验，不缓存过期来源，也不跳过未渲染贡献文件的边界检查。
 
 ## [1.6.3-pennix.10] - 2026-12-31
@@ -2145,3 +2148,4 @@ Thanks @andreinknv for the substantive draft this release was based on.
 [1.6.3-pennix.7]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.7
 [1.6.3-pennix.8]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.8
 [1.6.3-pennix.9]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.9
+[1.6.3-pennix.11]: https://github.com/PennixRv/codegraph/releases/tag/v1.6.3-pennix.11
