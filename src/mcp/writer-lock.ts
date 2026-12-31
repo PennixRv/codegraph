@@ -139,7 +139,8 @@ export function tryAcquireWriterLock(
       // A second contender must not unlink the first successor's live record.
       const breaker = new FileLock(`${pidPath}.break`);
       try { breaker.acquire(); } catch {
-        return { kind: 'taken', existing: readWriterLock(projectRoot, lockName), pidPath };
+        // A competing successor may have removed the dead record; claim only with O_EXCL.
+        return attempt();
       }
       try {
         const cur = readWriterLock(projectRoot, lockName);

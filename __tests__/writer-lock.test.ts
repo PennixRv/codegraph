@@ -3,12 +3,13 @@
  * stale-dead-pid / live-holder refusal.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { spawn, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { MCPEngine } from '../src/mcp/engine';
+import { FileLock } from '../src/utils';
 import {
   decodeWriterLockInfo,
   getWriterPidPath,
@@ -24,6 +25,7 @@ describe('writer lock (#1740)', () => {
   let holder: ChildProcess | null = null;
 
   afterEach(() => {
+    vi.restoreAllMocks();
     try { holder?.kill('SIGKILL'); } catch { /* already gone */ }
     holder = null;
     if (dir) {
@@ -108,6 +110,19 @@ describe('writer lock (#1740)', () => {
     const r = tryAcquireWriterLock(root, 'direct');
     expect(r.kind).toBe('acquired');
     releaseWriterLock(root);
+  });
+
+  it('claims an empty successor window without unlinking another live writer', () => {
+    const root = makeProject();
+    const pidPath = getWriterPidPath(root);
+    fs.writeFileSync(pidPath, JSON.stringify({ pid: 2147483646, mode: 'direct', startedAt: 0 }));
+    vi.spyOn(FileLock.prototype, 'acquire').mockImplementationOnce(() => {
+      fs.unlinkSync(pidPath);
+      throw new Error('Another successor owns the break lock');
+    });
+    const result = tryAcquireWriterLock(root, 'direct');
+    expect(result.kind).toBe('acquired');
+    expect(readWriterLock(root)).toMatchObject({ pid: process.pid, mode: 'direct', ready: false });
   });
 
   it('publishes catch-up completion for readers without changing writer identity', () => {

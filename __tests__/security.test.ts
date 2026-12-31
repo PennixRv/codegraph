@@ -1021,6 +1021,7 @@ describe('MCP Input Validation', () => {
       score: 1,
     }));
     const fakeCg = {
+      getProjectRoot: () => cg.getProjectRoot(),
       searchNodes: () => many,
       getFile: () => undefined,
       // Search down-ranks generated files, and since #1500 that verdict comes
